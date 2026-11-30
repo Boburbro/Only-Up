@@ -103,7 +103,8 @@ namespace OnlyUp
         {
             var keyboard = UnityEngine.InputSystem.Keyboard.current;
             var pad = UnityEngine.InputSystem.Gamepad.current;
-            if ((keyboard != null && keyboard.escapeKey.wasPressedThisFrame) ||
+            // F ham pauza qiladi: brauzer Esc'ni kursorni bo'shatish yoki to'liq ekrandan chiqish uchun o'zi olib qo'yadi.
+            if ((keyboard != null && (keyboard.escapeKey.wasPressedThisFrame || keyboard.fKey.wasPressedThisFrame)) ||
                 (pad != null && pad.startButton.wasPressedThisFrame))
             {
                 SetPaused(!Paused);

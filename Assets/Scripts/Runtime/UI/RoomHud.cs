@@ -65,6 +65,8 @@ namespace OnlyUp.UI
         {
             if (game == null || game.Room == null || game.Room.Closed) return;
             UpdateTags();
+            // Lobbi oynasida kod va ro'yxat bor: burchakdagisi uning ustiga chiqib qolmasin.
+            codeLabel.enabled = list.enabled = !game.Room.InLobby;
             if ((refresh -= Time.unscaledDeltaTime) > 0f) return;
             refresh = 0.25f;
             var room = game.Room;

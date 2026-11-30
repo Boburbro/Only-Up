@@ -135,6 +135,24 @@ namespace OnlyUp.Tests
         }
 
         [UnityTest]
+        public IEnumerator F_ham_pauza_qiladi()
+        {
+            yield return OpenCourse();
+            yield return Tap(keyboard.fKey);
+            Assert.IsTrue(session.Paused);
+            Assert.IsTrue(hud.PauseMenuVisible);
+
+            yield return Tap(keyboard.fKey);
+            Assert.IsFalse(session.Paused);
+            Assert.IsFalse(hud.PauseMenuVisible);
+
+            // Biri bilan ochib, ikkinchisi bilan yopsa ham bo'ladi.
+            yield return Tap(keyboard.fKey);
+            yield return Tap(keyboard.escapeKey);
+            Assert.IsFalse(session.Paused);
+        }
+
+        [UnityTest]
         public IEnumerator Yon_bannerlar_oyin_holatiga_mos()
         {
             yield return OpenCourse();
