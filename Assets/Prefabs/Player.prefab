@@ -135,6 +135,7 @@ MonoBehaviour:
   hangDelay: 0.2
   climbDuration: 0.55
   regrabDelay: 0.4
+  knockControlDelay: 0.5
   cameraTransform: {fileID: 0}
 --- !u!114 &7138496803042120053
 MonoBehaviour:

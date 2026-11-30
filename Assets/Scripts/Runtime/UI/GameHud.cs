@@ -10,7 +10,9 @@ namespace OnlyUp.UI
     public class GameHud : MonoBehaviour
     {
         GameSession session;
-        Text heightLabel, timeLabel, nameLabel, finishLabel;
+        Text heightLabel, timeLabel, nameLabel, finishLabel, hintLabel;
+        DragonStrike[] strikes;
+        DragonRide ride;
         GameObject pauseMenu, settings, victory;
         Button restartButton;
         bool victoryPending;
@@ -23,6 +25,7 @@ namespace OnlyUp.UI
         public bool PauseMenuVisible => pauseMenu.activeSelf;
         public bool VictoryVisible => victory.activeSelf;
         public string VictoryText => finishLabel.text;
+        public string HintText => hintLabel.text;
 
         void Awake()
         {
@@ -39,7 +42,28 @@ namespace OnlyUp.UI
             session.ReachedFinish -= OnFinish;
         }
 
-        void Start() => nameLabel.text = PlayerProfile.Nickname;
+        void Start()
+        {
+            nameLabel.text = PlayerProfile.Nickname;
+            strikes = FindObjectsByType<DragonStrike>();
+            ride = FindAnyObjectByType<DragonRide>();
+        }
+
+        /// <summary>Ajdarho haqida ogohlantirish yoki ko'rsatma.</summary>
+        string DragonHint()
+        {
+            if (session.Paused || session.Motor == null) return "";
+            Vector3 player = session.Motor.transform.position;
+            foreach (var strike in strikes)
+                if (strike.TimeToStrike < 3.5f && Near(player, strike.target.bounds.center, 14f))
+                    return "WATCH OUT! DRAGON!";
+            return ride != null && ride.State == DragonRide.Phase.Waiting && Near(player, ride.BoardPoint, 12f)
+                ? "Step into the glowing circle to ride the dragon"
+                : "";
+        }
+
+        static bool Near(Vector3 a, Vector3 b, float range) =>
+            Mathf.Abs(a.y - b.y) < 6f && new Vector2(a.x - b.x, a.z - b.z).sqrMagnitude < range * range;
 
         void LateUpdate()
         {
@@ -48,6 +72,7 @@ namespace OnlyUp.UI
                 : session.Paused ? AdBanners.Mode.Clickable : AdBanners.Mode.Visible);
             heightLabel.text = SaveSystem.FormatHeight(session.Height);
             timeLabel.text = SaveSystem.FormatTime(session.PlayTime);
+            hintLabel.text = DragonHint();
             // Qo'nish ko'rinib olishi uchun g'alaba ekrani biroz kechroq chiqadi.
             if (victoryPending && (finishTimer -= Time.deltaTime) <= 0f) ShowVictory();
         }
@@ -73,6 +98,9 @@ namespace OnlyUp.UI
             nameLabel = TouchControls.Needed
                 ? Corner(safe, new Vector2(0f, 1f), new Vector2(70f, -120f), TextAnchor.UpperLeft, 34)
                 : Corner(safe, new Vector2(0f, 0f), new Vector2(70f, 40f), TextAnchor.LowerLeft, 34);
+
+            hintLabel = Corner(safe, new Vector2(0.5f, 1f), new Vector2(0f, -150f), TextAnchor.UpperCenter, 38);
+            hintLabel.rectTransform.sizeDelta = new Vector2(1200f, 80f);
 
             var shade = UiKit.Stretch(canvas, "PauseMenu", new Color(0f, 0f, 0f, 0.55f));
             pauseMenu = shade.gameObject;

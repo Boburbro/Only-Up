@@ -24,6 +24,9 @@ namespace OnlyUp
         /// <summary>false bo'lsa Esc va sichqoncha tugmasini boshqa tizim (pauza menyusi) boshqaradi.</summary>
         public bool HandlesCursorKeys { get; set; } = true;
 
+        /// <summary>Vaqtincha uzoqroqdan qarash (ajdarho ustida).</summary>
+        public float ExtraDistance { get; set; }
+
         public float Yaw => yaw;
         public float Pitch => pitch;
         public float Distance => distance;
@@ -85,9 +88,10 @@ namespace OnlyUp
 
         float AllowedDistance(Vector3 pivot, Vector3 direction)
         {
-            int count = Physics.SphereCastNonAlloc(pivot, collisionRadius, direction, hits, distance,
+            float wanted = distance + ExtraDistance;
+            int count = Physics.SphereCastNonAlloc(pivot, collisionRadius, direction, hits, wanted,
                 collisionMask, QueryTriggerInteraction.Ignore);
-            float result = distance;
+            float result = wanted;
             for (int i = 0; i < count; i++)
             {
                 if (hits[i].transform.IsChildOf(target)) continue;

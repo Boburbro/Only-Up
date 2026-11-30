@@ -1,0 +1,9 @@
+ice_dragon.json
+
+Source : "Low poly Ice Dragon" by xTerryx
+Page   : https://opengameart.org/content/low-poly-ice-dragon
+License: CC0 1.0 (public domain)
+
+Changes: dragon_model.blend was read as data (mesh, skeleton, "Flying" action) with a small
+own parser, converted to Unity coordinates, mirrored as in the original modifier, trimmed to
+the 12-frame wing-flap loop (24 fps) and recoloured in ice blue.

@@ -43,7 +43,7 @@ namespace OnlyUp.Net
             reader.ReadValueSafe(out pose.Yaw);
             reader.ReadValueSafe(out pose.Velocity);
             reader.ReadValueSafe(out byte state);
-            pose.State = (MotorState)Mathf.Min(state, (int)MotorState.Climbing);
+            pose.State = (MotorState)Mathf.Min(state, (int)MotorState.Riding);
             reader.ReadValueSafe(out pose.HasLedge);
             if (pose.HasLedge) reader.ReadValueSafe(out pose.Ledge);
             reader.ReadValueSafe(out pose.Height);

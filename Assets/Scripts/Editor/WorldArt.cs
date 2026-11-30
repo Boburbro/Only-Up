@@ -17,7 +17,7 @@ namespace OnlyUp.EditorTools
 
         static float Range(float min, float max) => min + (float)random.NextDouble() * (max - min);
 
-        public static void Apply(List<Collider> route, List<int> zoneStarts, List<(Collider deck, int zone)> decks)
+        public static void Apply(List<Collider> route, List<int> zoneStarts)
         {
             ArtKit.Reset();
             random = new System.Random(11);
@@ -27,9 +27,10 @@ namespace OnlyUp.EditorTools
             for (int i = 0; i < route.Count; i++)
                 DressStep(route[i].gameObject, i, zoneStarts.Count(start => start <= i) - 1);
 
-            foreach (var (deck, zone) in decks) DressDeck(deck.gameObject, zone, route);
             DressScenery();
+            DressTrunk();
             BuildStartIsland();
+            BuildIslandProps(route);
             BuildSea(art);
             DistantRocks();
             var camera = Camera.main;
@@ -69,14 +70,14 @@ namespace OnlyUp.EditorTools
             }
 
             Landscape.Lighthouse(land, Beside(24, 62f, 90f, 0f));
-            Landscape.Boats(land, new Vector3(0f, 0f, 15f), 7, 115f, 230f);
+            Landscape.Boats(land, new Vector3(0f, 0f, 25f), 8, 180f, 290f);
 
             var balloons = new List<Vector3>();
-            for (int i = 8; i < route.Count; i += route.Count / 9)
+            for (int i = 8; i < route.Count; i += route.Count / 14)
                 balloons.Add(Beside(i, 38f, 70f, Range(-6f, 14f)));
             Landscape.Balloons(land, balloons);
 
-            foreach (var (index, count, speed) in new[] { (20, 7, 7f), (70, 5, -9f), (120, 9, 6f), (170, 5, -8f) })
+            foreach (var (index, count, speed) in new[] { (20, 7, 7f), (70, 5, -9f), (120, 9, 6f), (170, 5, -8f), (230, 7, 7f), (290, 6, -7f) })
                 Landscape.Flock(land, route[index].bounds.center + new Vector3(0f, 11f, 0f), 34f, count, speed);
 
             // Bulutlar qatlami: osmon zonasiga chiqqanda o'yinchi ular ustida qoladi.
@@ -180,13 +181,15 @@ namespace OnlyUp.EditorTools
                         new Vector3(size.x * 0.7f, 0.32f, size.z * 0.5f), rotation, brick);
                     break;
                 case "Ledge":
-                    ArtKit.Skin(box, zone >= 3 ? concrete : zone == 1 ? rust : brick);
+                    ArtKit.Skin(box, zone == 4 ? planks : zone == 3 ? concrete : zone == 1 ? rust : brick);
                     // Och rangli qirra: osilish mumkinligini ko'rsatadi.
                     foreach (int side in new[] { -1, 1 })
                         ArtKit.Block(art, "Lip", center + rotation * new Vector3(0f, size.y * 0.5f - 0.06f, side * (size.z * 0.5f + 0.015f)),
                             new Vector3(size.x + 0.04f, 0.12f, 0.03f), rotation, trim);
                     break;
                 case "Rest":
+                case "DragonStop":
+                case "DragonDrop":
                 case "Landing":
                 case "Runway":
                     ArtKit.Skin(box, zone == 3 ? soil : planks);
@@ -197,6 +200,32 @@ namespace OnlyUp.EditorTools
                             new Vector3(center.x, center.y - size.y * 0.5f - depth * 0.5f + 0.25f, center.z),
                             new Vector3(size.x * 1.05f, depth, size.z * 1.05f), rotation);
                     }
+                    break;
+                case "Plank":
+                    ArtKit.Skin(box, planks);
+                    break;
+                case "Roof":
+                    ArtKit.Skin(box, index % 3 == 0 ? steel : rust);
+                    Shack(center, size, rotation, index);
+                    break;
+                case "Container":
+                {
+                    var color = (index % 4) switch { 0 => moving, 1 => rust, 2 => yellow, _ => steel };
+                    ArtKit.Skin(box, color);
+                    // Yon devordagi qovurg'alar: konteynerga o'xshatadi.
+                    for (float z = -size.z * 0.5f + 0.35f; z < size.z * 0.5f - 0.2f; z += 0.55f)
+                        foreach (int side in new[] { -1, 1 })
+                            ArtKit.Block(art, "Rib", center + rotation * new Vector3(side * (size.x * 0.5f + 0.02f), 0f, z),
+                                new Vector3(0.05f, size.y - 0.1f, 0.16f), rotation, dark);
+                    break;
+                }
+                case "Cap":
+                case "CapRest":
+                    DressCap(box, center, top, rotation);
+                    break;
+                case "CapFinish":
+                    box.GetComponent<MeshRenderer>().sharedMaterial = gold;
+                    Flag(new Vector3(center.x + box.GetComponent<Collider>().bounds.extents.x * 0.55f, top, center.z));
                     break;
                 case "Trampoline":
                     ArtKit.Skin(box, bounce);
@@ -215,43 +244,50 @@ namespace OnlyUp.EditorTools
             }
         }
 
-        // ---------- Ushlab qoluvchi maydonlar ----------
-
-        /// <summary>Har zonada o'z ko'rinishi: bino tomi, taxta supa, beton plita, qoya ustidagi yer.</summary>
-        static void DressDeck(GameObject deck, int zone, List<Collider> route)
+        /// <summary>Tunuka tom ostidagi kichik uycha. Fizik chegarasi yo'q.</summary>
+        static void Shack(Vector3 center, Vector3 size, Quaternion rotation, int index)
         {
-            var surface = zone switch { 0 => concrete, 1 => planks, 2 => rust, _ => soil };
-            ArtKit.Skin(deck, surface);
-            Vector3 size = deck.transform.localScale, center = deck.transform.position;
+            const float height = 1.5f;
+            var wall = (index % 3) switch { 0 => planks, 1 => plaster, _ => brick };
+            Vector3 body = new Vector3(size.x * 0.82f, height, size.z * 0.82f);
+            Vector3 middle = center + Vector3.down * (size.y * 0.5f + height * 0.5f);
+            ArtKit.Block(art, "Shack", middle, body, rotation, wall);
+            ArtKit.Block(art, "ShackFloor", middle + Vector3.down * (height * 0.5f + 0.06f),
+                new Vector3(size.x, 0.12f, size.z), rotation, rust);
+            foreach (int side in new[] { -1, 1 })
+                ArtKit.Block(art, "ShackWindow", middle + rotation * new Vector3(side * (body.x * 0.5f + 0.02f), 0.15f, 0f),
+                    new Vector3(0.04f, 0.5f, body.z * 0.38f), rotation, dark);
+        }
 
-            // Tagidagi to'sinlar yoki qoya. Pastdagi yo'lga xalaqit beradigan joyga qo'yilmaydi.
-            float depth = zone == 3 ? Mathf.Min(3f, Mathf.Min(size.x, size.z) * 0.7f) : 0.4f;
-            if (Mathf.Min(size.x, size.z) < 2.9f || (zone != 3 && Mathf.Max(size.x, size.z) < 5f)) return;
-            var under = new Bounds(center + Vector3.down * (size.y * 0.5f + depth * 0.5f),
-                new Vector3(size.x, depth, size.z));
-            var space = under;
-            space.Expand(new Vector3(1f, 5f, 1f));
-            if (route.Any(step => step.bounds.max.y < center.y - 0.5f && space.Intersects(step.bounds))) return;
+        /// <summary>Qo'ziqorin qalpog'i: ustida oq dog'lar, ostida yuqoriga egilgan oyoqcha.</summary>
+        static void DressCap(GameObject cap, Vector3 center, float top, Quaternion rotation)
+        {
+            var bounds = cap.GetComponent<Collider>().bounds;
+            float radius = cap.GetComponent<MeshFilter>().sharedMesh.bounds.extents.x;
+            var spot = ArtKit.Flat("CapSpot", new Color(0.94f, 0.9f, 0.8f), 0.1f);
+            cap.GetComponent<MeshRenderer>().sharedMaterial = ArtKit.Flat("CapArt", new Color(0.66f, 0.17f, 0.12f), 0.35f);
+            for (int i = 0; i < 4; i++)
+            {
+                var offset = Quaternion.Euler(0f, Range(0f, 360f), 0f) * Vector3.forward * Range(0f, radius * 0.7f);
+                float diameter = Range(0.22f, 0.42f);
+                Tube(art, new Vector3(center.x + offset.x, top - 0.004f * (i + 1) + 0.017f, center.z + offset.z),
+                    diameter, 0.02f, Quaternion.identity, spot);
+            }
+            // Pastki tomoni: och rangli plastinka va oyoqcha.
+            Tube(art, new Vector3(center.x, bounds.min.y - 0.09f, center.z), radius * 1.5f, 0.18f, Quaternion.identity, spot);
+            Tube(art, new Vector3(center.x, bounds.min.y - 1f, center.z), radius * 0.4f, 1.8f, Quaternion.identity, spot);
+        }
 
-            if (zone == 3)
-            {
-                string[] parts = { "rock01", "rock02", "rock04", "rock05", "rock06" };
-                ArtKit.Fit(art, "rock_moss_set_01", parts[random.Next(parts.Length)], under.center, under.size,
-                    Quaternion.identity);
-                return;
-            }
-            bool alongX = size.x > size.z;
-            var beam = zone == 0 ? brick : rust;
-            for (int side = -1; side <= 1; side += 2)
-            {
-                var offset = alongX
-                    ? new Vector3(0f, 0f, side * (size.z * 0.5f - 0.35f))
-                    : new Vector3(side * (size.x * 0.5f - 0.35f), 0f, 0f);
-                var beamSize = alongX
-                    ? new Vector3(size.x - 0.2f, depth, 0.3f)
-                    : new Vector3(0.3f, depth, size.z - 0.2f);
-                ArtKit.Block(art, "DeckBeam", under.center + offset, beamSize, Quaternion.identity, beam);
-            }
+        static void DressTrunk()
+        {
+            var trunk = GameObject.Find("MushroomTrunk");
+            trunk.GetComponent<MeshRenderer>().sharedMaterial =
+                ArtKit.Tiled("TrunkBark", "weathered_brown_planks", new Color(0.86f, 0.76f, 0.62f), 4f);
+            var bounds = trunk.GetComponent<Collider>().bounds;
+            // Daraxt havoda turadi: ostida yerdan uzilgan qoya.
+            ArtKit.Fit(art, "rock_moss_set_01", "rock04",
+                new Vector3(bounds.center.x, bounds.min.y - 3.4f, bounds.center.z), new Vector3(10f, 8f, 10f),
+                Quaternion.Euler(180f, 35f, 0f));
         }
 
         static void Tube(Transform parent, Vector3 center, float diameter, float length, Quaternion rotation,
@@ -316,6 +352,22 @@ namespace OnlyUp.EditorTools
                             ArtKit.Block(art, "CrossBeam", center + Vector3.up * size.y * y,
                                 new Vector3(3.2f, 0.22f, 0.22f), item.rotation, rust);
                         break;
+                    case 4:
+                    {
+                        ArtKit.Skin(go, (number % 3) switch { 0 => planks, 1 => plaster, _ => rust });
+                        // Har qavatida tunuka soyabon va qorong'i derazalar.
+                        for (float y = -size.y * 0.5f + 2.2f; y < size.y * 0.5f; y += 2.6f)
+                        {
+                            var level = center + Vector3.up * y;
+                            ArtKit.Block(art, "Eave", level, new Vector3(size.x + 0.6f, 0.12f, size.z + 0.6f), item.rotation,
+                                number % 2 == 0 ? rust : steel);
+                            foreach (int side in new[] { -1, 1 })
+                                ArtKit.Block(art, "Opening",
+                                    level + item.rotation * new Vector3(0f, -1.1f, side * (size.z * 0.5f + 0.02f)),
+                                    new Vector3(size.x * 0.4f, 0.85f, 0.04f), item.rotation, dark);
+                        }
+                        break;
+                    }
                     default:
                     {
                         go.GetComponent<MeshRenderer>().enabled = false;
@@ -374,7 +426,7 @@ namespace OnlyUp.EditorTools
             // Orol chetidagi qoyalar: dengizga tik tushadi.
             string[] parts = { "rock01", "rock02", "rock04", "rock06" };
             for (int side = 0; side < 4; side++)
-            for (float along = -0.5f; along <= 0.5f; along += 0.1f)
+            for (float along = -0.5f; along <= 0.5f; along += 0.0625f)
             {
                 var turn = Quaternion.Euler(0f, side * 90f, 0f);
                 Vector3 offset = turn * new Vector3(along * size.x, 0f, size.z * 0.5f + 1.5f);
@@ -384,8 +436,8 @@ namespace OnlyUp.EditorTools
                     turn * Quaternion.Euler(0f, Range(-14f, 14f), 0f));
             }
 
-            Flowers(ArtKit.Flat("PetalWhite", new Color(0.95f, 0.93f, 0.9f), 0.1f), "FlowersWhite", 520);
-            Flowers(ArtKit.Flat("PetalPink", new Color(0.9f, 0.42f, 0.58f), 0.1f), "FlowersPink", 160);
+            Flowers(ArtKit.Flat("PetalWhite", new Color(0.95f, 0.93f, 0.9f), 0.1f), "FlowersWhite", 1300);
+            Flowers(ArtKit.Flat("PetalPink", new Color(0.9f, 0.42f, 0.58f), 0.1f), "FlowersPink", 420);
 
             // Butalar va mayda o'simliklar.
             string[] shrubs = { "shrub_04_a_LOD0", "shrub_04_b_LOD0", "shrub_04_c_LOD0" };
@@ -405,6 +457,97 @@ namespace OnlyUp.EditorTools
             }
         }
 
+        /// <summary>
+        /// Kattalashgan orolda kezib yurish uchun joylar: uychalar, zinapoya bo'lib turgan yashiklar, qoyalar
+        /// va butalar. Yo'lga va boshlanish joyiga yaqin qo'yilmaydi.
+        /// </summary>
+        static void BuildIslandProps(List<Collider> route)
+        {
+            Physics.SyncTransforms();
+            var ground = GameObject.Find("Ground").GetComponent<Collider>().bounds;
+            var parent = new GameObject("IslandProps").transform;
+            parent.SetParent(art, false);
+            var taken = route.Select(step =>
+            {
+                var bounds = step.bounds;
+                bounds.Expand(new Vector3(9f, 12f, 9f));
+                return bounds;
+            }).ToList();
+            taken.Add(new Bounds(Vector3.zero, new Vector3(22f, 40f, 26f)));
+
+            // footprint o'lchamidagi bo'sh joy topadi (pastki markazi).
+            bool Spot(Vector3 footprint, out Vector3 position)
+            {
+                for (int attempt = 0; attempt < 80; attempt++)
+                {
+                    position = new Vector3(Range(ground.min.x + 10f, ground.max.x - 10f), 0f,
+                        Range(ground.min.z + 10f, ground.max.z - 10f));
+                    var space = new Bounds(position + Vector3.up * footprint.y * 0.5f, footprint);
+                    if (taken.Any(t => t.Intersects(space))) continue;
+                    taken.Add(space);
+                    return true;
+                }
+                position = default;
+                return false;
+            }
+
+            void Solid(string name, Vector3 center, Vector3 size, Quaternion rotation, Material material)
+            {
+                var block = ArtKit.Block(parent, name, center, size, rotation, material);
+                block.AddComponent<BoxCollider>().size = size;
+            }
+
+            // Tashlandiq uychalar: yonidagi yashiklardan tomiga chiqish mumkin.
+            for (int i = 0; i < 14; i++)
+            {
+                var size = new Vector3(Range(5f, 9f), Range(3.4f, 6.8f), Range(5f, 9f));
+                if (!Spot(new Vector3(size.x + 7f, size.y, size.z + 7f), out var p)) continue;
+                var turn = Quaternion.Euler(0f, Mathf.Round(Range(0f, 3f)) * 90f, 0f);
+                Solid("Hut", p + Vector3.up * size.y * 0.5f, size, turn, i % 3 == 0 ? plaster : brick);
+                Building(p + Vector3.up * size.y * 0.5f, size, turn);
+                for (int step = 0; step < 3; step++)
+                {
+                    float height = 1f + step;
+                    var at = p + turn * new Vector3(size.x * 0.5f + 0.75f, height * 0.5f, (step - 1) * 1.4f);
+                    Solid("Stair", at, new Vector3(1.3f, height, 1.3f), turn, planks);
+                }
+            }
+
+            string[] rocks = { "rock01", "rock02", "rock04", "rock05", "rock06" };
+            for (int i = 0; i < 34; i++)
+            {
+                float width = Range(2f, 7f);
+                var size = new Vector3(width, width * Range(0.45f, 0.8f), width * Range(0.7f, 1.1f));
+                if (!Spot(new Vector3(width * 1.5f, size.y, width * 1.5f), out var p)) continue;
+                var visual = ArtKit.Fit(parent, "rock_moss_set_01", rocks[random.Next(rocks.Length)],
+                    p + Vector3.up * size.y * 0.4f, size, Quaternion.Euler(0f, Range(0f, 360f), 0f));
+                foreach (var filter in visual.GetComponentsInChildren<MeshFilter>())
+                    filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+            }
+
+            for (int i = 0; i < 22; i++)
+            {
+                if (!Spot(new Vector3(4f, 2f, 4f), out var p)) continue;
+                string model = i % 3 == 0 ? "barrel_03" : i % 3 == 1 ? "wooden_crate_01" : "wooden_crate_02";
+                var size = i % 3 == 0 ? new Vector3(1f, 1.2f, 1f) : new Vector3(1.4f, 1.1f, 1.4f);
+                var turn = Quaternion.Euler(0f, Range(0f, 90f), 0f);
+                ArtKit.Fit(parent, model, null, p + Vector3.up * size.y * 0.5f, size, turn);
+                var box = new GameObject("PileCollider", typeof(BoxCollider));
+                box.transform.SetParent(parent, false);
+                box.transform.SetPositionAndRotation(p + Vector3.up * size.y * 0.5f, turn);
+                box.GetComponent<BoxCollider>().size = size;
+            }
+
+            string[] shrubs = { "shrub_04_a_LOD0", "shrub_04_b_LOD0", "shrub_04_c_LOD0" };
+            for (int i = 0; i < 70; i++)
+            {
+                if (!Spot(new Vector3(2f, 2f, 2f), out var p)) continue;
+                float scale = Range(0.9f, 2f);
+                ArtKit.Fit(parent, "shrub_04", shrubs[random.Next(shrubs.Length)], p + Vector3.up * scale * 0.5f,
+                    new Vector3(scale, scale, scale), Quaternion.Euler(0f, Range(0f, 360f), 0f));
+            }
+        }
+
         static Vector3 GroundSpot(float min, float max)
         {
             var direction = Quaternion.Euler(0f, Range(0f, 360f), 0f) * Vector3.forward;
@@ -420,7 +563,7 @@ namespace OnlyUp.EditorTools
             for (int i = 0; i < count; i++)
             {
                 // To'da-to'da o'sadi.
-                Vector3 patch = GroundSpot(1.5f, 20f);
+                Vector3 patch = GroundSpot(1.5f, 65f);
                 Vector3 p = patch + new Vector3(Range(-0.9f, 0.9f), 0f, Range(-0.9f, 0.9f));
                 float height = Range(0.12f, 0.3f), radius = Range(0.07f, 0.12f);
                 int start = vertices.Count;

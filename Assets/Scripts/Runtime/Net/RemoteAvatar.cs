@@ -12,6 +12,7 @@ namespace OnlyUp.Net
         PlayerPose target;
         float age;
         bool placed;
+        GameObject mount;
 
         public ulong Id { get; private set; }
         public string PlayerName { get; private set; }
@@ -49,8 +50,20 @@ namespace OnlyUp.Net
             transform.SetPositionAndRotation(pose.Position, Quaternion.Euler(0f, pose.Yaw, 0f));
         }
 
+        void ShowMount()
+        {
+            bool riding = target.State == MotorState.Riding;
+            if (riding && mount == null)
+            {
+                var ride = FindAnyObjectByType<DragonRide>();
+                if (ride != null) mount = ride.CloneUnder(transform);
+            }
+            else if (!riding && mount != null) Destroy(mount);
+        }
+
         void Update()
         {
+            ShowMount();
             age += Time.unscaledDeltaTime;
             // Keyingi paket kelguncha tezlik bo'yicha biroz oldinga taxmin qilinadi.
             Vector3 goal = target.Position + target.Velocity * Mathf.Min(age, 0.1f);

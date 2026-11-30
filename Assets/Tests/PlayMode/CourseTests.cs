@@ -88,46 +88,21 @@ namespace OnlyUp.Tests
         }
 
         [UnityTest]
-        public IEnumerator Balanddan_yiqilgan_oyinchi_pastroqda_ushlanib_qoladi()
+        public IEnumerator Balanddan_yiqilgan_oyinchi_pastga_tushib_ketadi()
         {
             yield return Open("Assets/Scenes/World.unity");
+            Assert.IsNull(GameObject.Find("CatchDecks"), "Ushlab qoluvchi to'siqlar qolib ketgan");
             var route = Object.FindAnyObjectByType<CourseRoute>();
-            int samples = 0, caught = 0;
-            float deepest = 0f;
-            foreach (var step in route.steps.Where(s => s.bounds.max.y > 20f))
+            // Yo'lning o'rtasidagi balandliklardan: yon tomonda, 24 m ichida hech narsa ushlamaydigan joylar ko'p.
+            var high = route.steps.Where(s => s.bounds.max.y > 20f).ToArray();
+            int open = 0;
+            foreach (var step in high)
             {
-                // Platformaning ikki yonidan 1,2 m narida pastga qaraladi.
-                float half = step.transform.localScale.x * 0.5f + 1.2f;
-                foreach (float side in new[] { -half, half })
-                {
-                    var from = step.bounds.center + step.transform.right * side;
-                    from.y = step.bounds.max.y;
-                    samples++;
-                    if (!Physics.Raycast(from, Vector3.down, out var hit, 24f)) continue;
-                    caught++;
-                    deepest = Mathf.Max(deepest, hit.distance);
-                }
+                var from = step.bounds.center + step.transform.right * (step.bounds.extents.magnitude + 3f);
+                from.y = step.bounds.max.y;
+                if (!Physics.Raycast(from, Vector3.down, 15f)) open++;
             }
-            Debug.Log($"CATCH {caught}/{samples}, eng chuqur {deepest:0.0} m");
-            Assert.Greater(caught, samples * 0.9f, $"Ushlab qolish kam: {caught}/{samples}");
-        }
-
-        [UnityTest]
-        public IEnumerator Ushlab_qoluvchi_maydonlar_platforma_ustini_tosmaydi()
-        {
-            yield return Open("Assets/Scenes/World.unity");
-            var route = Object.FindAnyObjectByType<CourseRoute>();
-            var decks = GameObject.Find("CatchDecks").GetComponentsInChildren<Collider>();
-            Assert.Greater(decks.Length, 20);
-            foreach (var step in route.steps)
-            {
-                // Turish va sakrash uchun joy.
-                var head = new Bounds(step.bounds.center, step.bounds.size);
-                head.SetMinMax(new Vector3(head.min.x, step.bounds.max.y + 0.1f, head.min.z),
-                    new Vector3(head.max.x, step.bounds.max.y + 3f, head.max.z));
-                foreach (var deck in decks)
-                    Assert.IsFalse(head.Intersects(deck.bounds), $"{deck.name} {step.name} ustini to'sgan");
-            }
+            Assert.Greater(open, high.Length * 0.6f, $"Yiqilishda ushlab qoladigan joy ko'p: ochiq {open}/{high.Length}");
         }
 
         [UnityTest]
@@ -214,15 +189,17 @@ namespace OnlyUp.Tests
             }
         }
 
-        [UnityTest, Timeout(900000)]
+        [UnityTest, Timeout(1800000)]
         public IEnumerator Asosiy_xaritani_boshidan_marragacha_bosib_otish_mumkin()
         {
             yield return Open("Assets/Scenes/World.unity");
             var route = Object.FindAnyObjectByType<CourseRoute>();
-            Assert.Greater(route.steps.Length, 130);
+            Assert.Greater(route.steps.Length, 280);
+            var strikes = Object.FindObjectsByType<DragonStrike>();
             yield return Climb(route.steps);
+            Assert.AreEqual(0, strikes.Sum(s => s.Hits), "Kutib o'tgan botni ajdarho urmasligi kerak");
 
-            Assert.That(motor.transform.position.y, Is.InRange(150f, 200f), "Marra 150-200 m orasida bo'lishi kerak");
+            Assert.That(motor.transform.position.y, Is.InRange(285f, 315f), "Marra 300 m atrofida bo'lishi kerak");
             var session = Object.FindAnyObjectByType<GameSession>();
             var hud = Object.FindAnyObjectByType<UI.GameHud>();
             Assert.IsTrue(session.Finished, "Marra aniqlanmadi");
@@ -239,6 +216,137 @@ namespace OnlyUp.Tests
             Assert.IsFalse(session.Finished);
             Assert.Less(session.Height, 0.2f);
             Assert.AreEqual(1f, Time.timeScale);
+        }
+
+        // ---------- Ajdarholar ----------
+
+        IEnumerator Stand(Collider step)
+        {
+            motor.Teleport(new Vector3(step.bounds.center.x, step.bounds.max.y + 0.05f, step.bounds.center.z));
+            for (int i = 0; i < 15; i++) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator Ajdarho_maydonchada_turgan_oyinchini_uchirib_yuboradi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var strikes = Object.FindObjectsByType<DragonStrike>();
+            Assert.AreEqual(2, strikes.Length);
+            foreach (var strike in strikes)
+            {
+                // Ajdarho uzoqlashgan paytni kutadi, keyin o'yinchini maydoncha o'rtasiga qo'yadi.
+                for (int i = 0; i < 2000 && (strike.TimeToStrike > strike.period - 2f ||
+                                             strike.TimeToStrike < strike.period - 4f); i++)
+                    yield return null;
+                int before = strike.Hits;
+                yield return Stand(strike.target);
+                Assert.AreEqual(before, strike.Hits);
+                var stood = motor.transform.position;
+                bool warned = false;
+                var hud = Object.FindAnyObjectByType<UI.GameHud>();
+                for (int i = 0; i < strike.period * 60f && strike.Hits == before; i++)
+                {
+                    yield return null;
+                    warned |= hud.HintText.Contains("DRAGON");
+                }
+                Assert.AreEqual(before + 1, strike.Hits, strike.name + ": urmadi");
+                Assert.IsTrue(warned, "Ogohlantirish chiqmadi");
+                for (int i = 0; i < 40; i++) yield return null;
+                var moved = motor.transform.position - stood;
+                moved.y = 0f;
+                Assert.Greater(moved.magnitude, 2.5f, strike.name + ": zarba kuchsiz");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Ajdarho_qoshni_platformalardagi_oyinchiga_tegmaydi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var route = Object.FindAnyObjectByType<CourseRoute>().steps;
+            foreach (var strike in Object.FindObjectsByType<DragonStrike>())
+            {
+                int pad = System.Array.IndexOf(route, strike.target);
+                foreach (int neighbour in new[] { pad - 1, pad + 1 })
+                {
+                    if (route[neighbour].GetComponent<CarryingSurface>() != null) continue;
+                    yield return Stand(route[neighbour]);
+                    for (int i = 0; i < (strike.period + 1f) * 60f; i++) yield return null;
+                    Assert.AreEqual(0, strike.Hits, $"{strike.name} {route[neighbour].name} dagi o'yinchiga tegdi");
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Ajdarho_minib_keyingi_zonaga_olib_otadi_va_qaytadi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var ride = Object.FindAnyObjectByType<DragonRide>();
+            var gap = ride.arrival.bounds.center - ride.departure.bounds.center;
+            Assert.Greater(new Vector2(gap.x, gap.z).magnitude, 40f, "Bo'shliqdan sakrab o'tib bo'lmasligi kerak");
+
+            for (int round = 0; round < 2; round++)
+            {
+                yield return Stand(ride.departure);
+                for (int i = 0; i < 200 && motor.State != MotorState.Riding; i++) yield return null;
+                Assert.AreEqual(MotorState.Riding, motor.State, "Minmadi");
+                for (int i = 0; i < 1200 && motor.State == MotorState.Riding; i++)
+                {
+                    yield return null;
+                    if (ride.State == DragonRide.Phase.Flying)
+                        Assert.Less(Vector3.Distance(motor.transform.position, ride.seat.position), 0.4f);
+                }
+                for (int i = 0; i < 40; i++) yield return null;
+                Assert.IsTrue(motor.IsGrounded, "Tushirgandan keyin yerda emas");
+                Assert.Less(Mathf.Abs(motor.transform.position.y - ride.arrival.bounds.max.y), 0.2f);
+                for (int i = 0; i < 1200 && ride.State != DragonRide.Phase.Waiting; i++) yield return null;
+                Assert.AreEqual(DragonRide.Phase.Waiting, ride.State, "Ajdarho qaytmadi");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Parvoz_paytida_qayta_boshlash_ajdarhoni_qaytaradi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var ride = Object.FindAnyObjectByType<DragonRide>();
+            var session = Object.FindAnyObjectByType<GameSession>();
+            yield return Stand(ride.departure);
+            for (int i = 0; i < 400 && ride.State != DragonRide.Phase.Flying; i++) yield return null;
+            for (int i = 0; i < 90; i++) yield return null;
+            session.Restart();
+            for (int i = 0; i < 30; i++) yield return null;
+            Assert.AreNotEqual(MotorState.Riding, motor.State);
+            Assert.Less(session.Height, 0.3f);
+            Assert.AreEqual(0f, Camera.main.GetComponent<ThirdPersonCamera>().ExtraDistance);
+            for (int i = 0; i < 1200 && ride.State != DragonRide.Phase.Waiting; i++) yield return null;
+            Assert.AreEqual(DragonRide.Phase.Waiting, ride.State);
+        }
+
+        [UnityTest]
+        public IEnumerator Ajdarholar_platformalarni_teshib_otmaydi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            Assert.AreEqual(6, Object.FindObjectsByType<WingFlap>().Length);
+            var ride = Object.FindAnyObjectByType<DragonRide>();
+            var solid = Object.FindAnyObjectByType<CourseRoute>().steps
+                .Append(GameObject.Find("MushroomTrunk").GetComponent<Collider>()).ToArray();
+            for (int i = 0; i <= 60; i++)
+            foreach (var point in new[] { ride.FlightPoint(i / 60f), ride.ReturnPoint(i / 60f) })
+            foreach (var item in solid)
+            {
+                if (item == ride.departure || item == ride.arrival) continue;
+                Assert.Greater(Vector3.Distance(item.bounds.ClosestPoint(point), point), 4f,
+                    $"Parvoz yo'li {item.name} ga juda yaqin");
+            }
+            // Animatsiya ishlayapti: qanot suyagi qimirlaydi.
+            var wing = ride.GetComponentsInChildren<Transform>().First(t => t.name == "Wing.002.L.002");
+            var start = ride.transform.InverseTransformPoint(wing.position);
+            float moved = 0f;
+            for (int i = 0; i < 90; i++)
+            {
+                yield return null;
+                moved = Mathf.Max(moved, Vector3.Distance(start, ride.transform.InverseTransformPoint(wing.position)));
+            }
+            Assert.Greater(moved, 1f, "Qanot qoqmayapti");
         }
 
         /// <summary>Harakatlanuvchi platforma yo'lning shu chetida turibdimi.</summary>
@@ -267,9 +375,36 @@ namespace OnlyUp.Tests
             var origins = steps.Select(s => s.GetComponent<MovingPlatform>())
                 .Where(m => m != null).ToDictionary(m => m, m => startPoints[m]);
 
+            var ride = Object.FindAnyObjectByType<DragonRide>();
+            var strikes = Object.FindObjectsByType<DragonStrike>();
+
             for (int index = 0; index < steps.Length; index++)
             {
                 var target = steps[index];
+
+                // Bo'shliqdan ajdarho olib o'tadi: bot jo'nash maydonchasida turib, tushirishini kutadi.
+                if (ride != null && target == ride.arrival)
+                {
+                    int wait = 0;
+                    while (motor.State != MotorState.Riding && wait++ < 600) yield return null;
+                    Assert.Less(wait, 600, "Ajdarho olib ketmadi");
+                    while (motor.State == MotorState.Riding && wait++ < 2400) yield return null;
+                    for (int i = 0; i < 30; i++) yield return null;
+                    Assert.IsTrue(motor.IsGrounded && Mathf.Abs(player.position.y - target.bounds.max.y) < 0.2f,
+                        $"Ajdarho yetkazmadi: {player.position}, nishon: {target.bounds.center}");
+                    continue;
+                }
+
+                // Hujumchi ajdarho o'tib ketishini kutib, keyin uning maydonchasiga chiqadi.
+                var danger = strikes.FirstOrDefault(s => s.target == target);
+                if (danger != null)
+                {
+                    int wait = 0;
+                    while (!(danger.TimeToStrike < danger.period - 1f && danger.TimeToStrike > danger.period - 2f) &&
+                           wait++ < 2000)
+                        yield return null;
+                    Assert.Less(wait, 2000);
+                }
                 var mover = target.GetComponent<MovingPlatform>();
                 var riding = index > 0 ? steps[index - 1].GetComponent<MovingPlatform>() : null;
 
@@ -339,6 +474,7 @@ namespace OnlyUp.Tests
                     // Oxirgi platformada marra aniqlanishi kifoya.
                     var game = Object.FindAnyObjectByType<GameSession>();
                     if (index == steps.Length - 1 && game != null && game.Finished) landed = true;
+                    if (ride != null && target == ride.departure && motor.State == MotorState.Riding) landed = true;
                 }
 
                 Assert.IsTrue(landed,

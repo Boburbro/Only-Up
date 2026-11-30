@@ -7,10 +7,10 @@ using UnityEngine;
 namespace OnlyUp.EditorTools
 {
     /// <summary>
-    /// Asosiy xarita: 4 zona, har biri bir necha "qavat"dan iborat. Qavatlar shimol, sharq va g'arbga
-    /// siljib boradi (janubga hech qachon), shuning uchun yo'l aylana bo'lmaydi. Har qavat tagida
-    /// yiqilganni ushlab qoladigan maydon bor. Oraliqlar o'lchangan sakrash masofalariga tayanadi
-    /// (JumpMetricsTests).
+    /// Asosiy xarita: 6 zona. Dastlabki beshtasi "qavat"lardan iborat: ular shimol, sharq va g'arbga siljib
+    /// boradi (janubga hech qachon), shuning uchun yo'l aylana bo'lmaydi. Oxirgisi ulkan qo'ziqorin daraxti
+    /// atrofida aylanib chiqadi. Yiqilganni ushlab qoladigan to'siq yo'q: qayerga tushsa, o'sha yerdan davom
+    /// etadi. Oltinchi zonaga dengiz bo'shlig'i ustidan faqat ajdarhoda o'tiladi. Oraliqlar o'lchangan sakrash masofalariga tayanadi (JumpMetricsTests).
     /// </summary>
     public static class WorldBuilder
     {
@@ -28,24 +28,15 @@ namespace OnlyUp.EditorTools
         /// <summary>Har qavatning asosiy yo'nalishi (0 shimol, 90 sharq, -90 g'arb).</summary>
         static readonly float[] Directions = { 0f, 90f, 0f, -90f, -90f, 0f, 90f, 0f, 90f, 90f, 0f, -90f, 0f, -90f };
 
-        public const float CatchDepth = 0.06f;
-
         static Transform level;
         static readonly List<Collider> route = new List<Collider>();
         static readonly List<int> zoneStarts = new List<int>();
         static Vector3 cursor;
         static Vector3 cursorHalf;
         static float cursorYaw, weaveYaw;
-        static int floorStep;
+        static int floorStep, floor;
         static bool keepHeading;
-
-        class Floor
-        {
-            public int first, zone;
-            public float height;
-        }
-
-        static readonly List<Floor> floors = new List<Floor>();
+        static Bounds trunkSpace;
 
         static Material Mat(string name, float r, float g, float b) =>
             TestSceneBuilder.Material(name, new Color(r, g, b));
@@ -58,27 +49,28 @@ namespace OnlyUp.EditorTools
             route.Clear();
             zoneStarts.Clear();
 
-            TestSceneBuilder.Box(level, "Ground", new Vector3(0f, -0.5f, 15f), new Vector3(140f, 1f, 140f),
+            TestSceneBuilder.Box(level, "Ground", new Vector3(0f, -0.5f, 25f), new Vector3(220f, 1f, 220f),
                 Mat("Ground", 0.35f, 0.3f, 0.25f));
 
             cursor = new Vector3(0f, 0f, 4f);
             cursorHalf = Vector3.zero;
             cursorYaw = 0f;
             keepHeading = false;
-            floors.Clear();
-            floors.Add(new Floor());
+            floor = 0;
             floorStep = 0;
 
             Yard();
             Pipes();
             Construction();
             Sky();
-
-            var finish = Step("Finish", 1.4f, 0.8f, new Vector3(6f, 0.8f, 6f), Mat("Finish", 0.95f, 0.75f, 0.1f));
+            Shanty();
+            DragonCrossing(out var departure, out var arrival);
+            var finish = MushroomTree();
             level.gameObject.AddComponent<CourseRoute>().steps = route.ToArray();
 
-            var decks = CatchDecks();
-            Decorate(decks);
+            var dragons = DragonBuilder.Lay(level, route, zoneStarts, departure, arrival, finish,
+                trunkSpace.center);
+            Decorate(dragons.Airspace);
 
             TestSceneBuilder.AddPlayerAndCamera();
             Camera.main.farClipPlane = 600f;
@@ -87,13 +79,14 @@ namespace OnlyUp.EditorTools
                 Camera.main.GetComponent<ThirdPersonCamera>(), finish);
             session.gameObject.AddComponent<UI.GameHud>();
 
-            WorldArt.Apply(route, zoneStarts, decks);
+            WorldArt.Apply(route, zoneStarts);
+            DragonBuilder.Populate(dragons, route);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             ProjectSetup.UpdateBuildScenes();
             Debug.Log($"OnlyUp: asosiy xarita yaratildi, {route.Count} ta platforma, balandlik {cursor.y:0.0} m, " +
                       $"zonalar: {string.Join(",", zoneStarts)}, " +
-                      $"qavatlar: {floors.Count}, tutib qoluvchi bo'laklar: {decks.Count}");
+                      $"qavatlar: {floor + 1}");
         }
 
         // ---------- 1-zona: hovli va eski binolar (oson) ----------
@@ -199,23 +192,215 @@ namespace OnlyUp.EditorTools
             while (cursor.y < 169f) Step("Rock", 1.6f, 0.85f, new Vector3(1.35f, 0.7f, 1.35f), rock);
         }
 
+        // ---------- 5-zona: qiyshiq uychalar shaharchasi ----------
+        static void Shanty()
+        {
+            NextFloor();
+            StartZone();
+            var wood = Mat("Block", 0.75f, 0.5f, 0.25f);
+            var tin = Mat("Rust", 0.5f, 0.28f, 0.16f);
+            var paint = Mat("Moving", 0.2f, 0.45f, 0.7f);
+
+            for (int i = 0; i < 4; i++)
+            {
+                Step("Roof", 1.35f, 0.8f, new Vector3(2.2f, 0.3f, 2f), tin);
+                Step("Plank", 1.3f, 0.65f, new Vector3(0.65f, 0.22f, 3.2f), wood);
+            }
+            Step("Container", 1.2f, 0.7f, new Vector3(2f, 1.2f, 3.2f), paint);
+            Step("Ledge", 1.1f, 2.4f, new Vector3(2.6f, 0.4f, 2.2f), wood);
+            NextFloor();
+            // Ko'prik katta maydonchaning burchagidan emas, kichik tomdan kutib sakraladi.
+            Step("Roof", 1.2f, 0.6f, new Vector3(2.2f, 0.3f, 2.4f), tin);
+            Bridge(8f, 2.6f);
+            Step("Roof", 1.2f, 0.6f, new Vector3(2.2f, 0.3f, 2f), tin);
+            for (int i = 0; i < 4; i++) Step("Barrel", 1.4f, 0.8f, new Vector3(1.4f, 1.1f, 1.4f), tin);
+            Trampoline();
+            for (int i = 0; i < 3; i++) Step("Plank", 1.5f, 0.75f, new Vector3(0.55f, 0.22f, 2.8f), wood);
+            Spinner();
+            Step("Roof", 1.2f, 0.7f, new Vector3(2.2f, 0.3f, 2f), tin);
+            NextFloor();
+            // Konteynerlar ustida uzun yugurib sakrashlar.
+            for (int i = 0; i < 3; i++)
+            {
+                Step("Container", 1.3f, 0.5f, new Vector3(2f, 1.2f, 5f), paint);
+                Step("Roof", 2.6f, 0.3f, new Vector3(2.4f, 0.3f, 2.4f), tin);
+            }
+            Lift(9f);
+            Step("Roof", 1.2f, 0.4f, new Vector3(2.2f, 0.3f, 2f), tin);
+            NextFloor();
+            while (cursor.y < 232f)
+            {
+                Step("Crate", 1.45f, 0.85f, new Vector3(1.5f, 0.8f, 1.5f), wood);
+                Step("Plank", 1.45f, 0.75f, new Vector3(0.55f, 0.22f, 2.4f), wood);
+                Step("Roof", 1.5f, 0.8f, new Vector3(1.7f, 0.3f, 1.6f), tin);
+            }
+        }
+
+        // ---------- Ajdarho bilan kechuv ----------
+        /// <summary>
+        /// Ikki katta maydoncha orasida sakrab bo'lmaydigan bo'shliq: undan minib uchib o'tiladi.
+        /// </summary>
+        static void DragonCrossing(out Collider departure, out Collider arrival)
+        {
+            const float gap = 58f, climb = 6f;
+            var pad = Mat("Rest", 0.82f, 0.78f, 0.68f);
+            departure = Step("DragonStop", 1.2f, 0.5f, new Vector3(6f, 0.5f, 6f), pad, true);
+            keepHeading = true;
+            arrival = Step("DragonDrop", gap, climb, new Vector3(6f, 0.5f, 6f), pad, true);
+            // Daraxt uchib kelingan yo'nalishda davom etadi, aks holda u parvoz yo'liga tushib qoladi.
+            keepHeading = true;
+        }
+
+        // ---------- 6-zona: ulkan qo'ziqorin daraxti ----------
+        const float SpiralRadius = 7f, TrunkRadius = 2.6f, TreeTop = 298f;
+
+        static Collider MushroomTree()
+        {
+            NextFloor();
+            StartZone();
+            var cap = Mat("Cap", 0.62f, 0.2f, 0.16f);
+
+            // Daraxt oldingi maydoncha ro'parasida turadi, yo'l esa uni soat mili bo'yicha aylanadi.
+            Vector3 forward = Quaternion.Euler(0f, cursorYaw, 0f) * Vector3.forward;
+            const float firstDiameter = 2.4f, firstGap = 1.3f;
+            float restEdge = Mathf.Min(cursorHalf.x, cursorHalf.z);
+            Vector3 center = cursor + forward * (restEdge + firstGap + firstDiameter * 0.5f + SpiralRadius);
+            float bottom = cursor.y - 8f;
+            float angle = Mathf.Atan2(-forward.x, -forward.z) * Mathf.Rad2Deg;
+            float previous = firstDiameter * 0.5f;
+
+            int count = 0;
+            while (cursor.y < TreeTop - 0.8f)
+            {
+                // Har 18 qadamda katta dam olish qalpog'i; tepaga chiqqan sari qalpoqlar kichrayadi.
+                bool rest = count > 0 && count % 18 == 0;
+                float difficulty = Mathf.InverseLerp(bottom, TreeTop, cursor.y);
+                // O'lcham 10 sm ga yaxlitlanadi: bir xil qalpoqlar bitta meshdan foydalanadi.
+                float diameter = rest ? 3.4f : Mathf.Round(Mathf.Lerp(2.4f, 1.8f, difficulty) * 10f) / 10f;
+                float gap = rest ? 1.1f : Mathf.Lerp(1.3f, 1.55f, difficulty);
+                if (count > 0)
+                {
+                    // Qalpoqlar orasidagi vatar: oldingi radius + oraliq + yangi radius.
+                    float chord = previous + gap + diameter * 0.5f;
+                    angle += 2f * Mathf.Asin(chord / (2f * SpiralRadius)) * Mathf.Rad2Deg;
+                }
+                Vector3 position = center + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * SpiralRadius;
+                position.y = cursor.y + (count == 0 ? 0.6f : 0.8f);
+                Cap(rest ? "CapRest" : "Cap", position, diameter, rest ? 0.6f : 0.5f, angle + 90f, cap);
+                previous = diameter * 0.5f;
+                count++;
+            }
+
+            // Marra: daraxtning eng katta qalpog'i, o'rtada.
+            float topDiameter = 2f * (SpiralRadius - previous - 1.3f);
+            var top = new Vector3(center.x, cursor.y + 0.8f, center.z);
+            var finish = Cap("CapFinish", top, topDiameter, 0.8f, 0f, Mat("Finish", 0.95f, 0.75f, 0.1f));
+
+            float height = top.y - 0.8f - bottom;
+            var trunk = new GameObject("MushroomTrunk", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
+            trunk.transform.SetParent(level, false);
+            trunk.transform.position = new Vector3(center.x, bottom + height * 0.5f, center.z);
+            var mesh = ArtKit.SaveMesh("MushroomTrunk", () => CylinderMesh(new Vector3(TrunkRadius * 2f, height, TrunkRadius * 2f), 18));
+            trunk.GetComponent<MeshFilter>().sharedMesh = mesh;
+            trunk.GetComponent<MeshCollider>().sharedMesh = mesh;
+            trunk.GetComponent<MeshRenderer>().sharedMaterial = Mat("Trunk", 0.55f, 0.46f, 0.36f);
+            trunk.isStatic = true;
+            trunkSpace = new Bounds(trunk.transform.position, new Vector3(TrunkRadius * 2f, height, TrunkRadius * 2f));
+            return finish;
+        }
+
+        /// <summary>Dumaloq platforma: ko'rinishi va fizik chegarasi bitta mesh.</summary>
+        static Collider Cap(string kind, Vector3 top, float diameter, float thickness, float yaw, Material material)
+        {
+            var size = new Vector3(diameter, thickness, diameter);
+            var go = new GameObject($"{route.Count:000}_{kind}", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
+            go.transform.SetParent(level, false);
+            go.transform.SetPositionAndRotation(top + Vector3.down * thickness * 0.5f, Quaternion.Euler(0f, yaw, 0f));
+            var mesh = ArtKit.SaveMesh($"Cap_{diameter:0.00}_{thickness:0.00}", () => CylinderMesh(size, 16));
+            go.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var collider = go.GetComponent<MeshCollider>();
+            collider.sharedMesh = mesh;
+            collider.convex = true;
+            go.GetComponent<MeshRenderer>().sharedMaterial = material;
+            go.isStatic = true;
+
+            cursor = top;
+            cursorHalf = size * 0.5f;
+            cursorYaw = yaw;
+            route.Add(collider);
+            return collider;
+        }
+
+        /// <summary>Haqiqiy o'lchamdagi silindr; UV metrlarda, shuning uchun tekstura cho'zilmaydi.</summary>
+        static Mesh CylinderMesh(Vector3 size, int sides)
+        {
+            var vertices = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var triangles = new List<int>();
+            float radius = size.x * 0.5f, half = size.y * 0.5f;
+
+            Vector3 Ring(int i, float y)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                return new Vector3(Mathf.Sin(a) * radius, y, Mathf.Cos(a) * radius);
+            }
+
+            for (int i = 0; i <= sides; i++)
+            {
+                float around = i * Mathf.PI * 2f * radius / sides;
+                vertices.Add(Ring(i, -half));
+                uvs.Add(new Vector2(around, 0f));
+                vertices.Add(Ring(i, half));
+                uvs.Add(new Vector2(around, size.y));
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int a = i * 2;
+                triangles.AddRange(new[] { a, a + 2, a + 1, a + 1, a + 2, a + 3 });
+            }
+            foreach (float y in new[] { half, -half })
+            {
+                int middle = vertices.Count;
+                vertices.Add(new Vector3(0f, y, 0f));
+                uvs.Add(Vector2.zero);
+                for (int i = 0; i < sides; i++)
+                {
+                    var p = Ring(i, y);
+                    vertices.Add(p);
+                    uvs.Add(new Vector2(p.x, p.z));
+                }
+                for (int i = 0; i < sides; i++)
+                {
+                    int a = middle + 1 + i, b = middle + 1 + (i + 1) % sides;
+                    triangles.AddRange(y > 0f ? new[] { middle, a, b } : new[] { middle, b, a });
+                }
+            }
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         // ---------- Qismlar ----------
 
         static void StartZone()
         {
             // Zona qavat boshidagi dam olish maydonchasidan boshlanadi.
             zoneStarts.Add(route.Count == 0 ? 0 : route.Count - 1);
-            floors[floors.Count - 1].zone = zoneStarts.Count - 1;
         }
 
         /// <summary>
-        /// Dam olish maydonchasini qo'yadi va yangi qavatni boshlaydi: shu balandlikda ushlab qoluvchi
-        /// maydon bo'ladi, yo'l esa boshqa tomonga va boshqa shaklda davom etadi.
+        /// Dam olish maydonchasini qo'yadi va yangi qavatni boshlaydi: yo'l boshqa tomonga va boshqa shaklda
+        /// davom etadi.
         /// </summary>
         static void NextFloor()
         {
             Step("Rest", 1.2f, 0.5f, new Vector3(4f, 0.5f, 4f), Mat("Rest", 0.82f, 0.78f, 0.68f));
-            floors.Add(new Floor { first = route.Count - 1, height = cursor.y, zone = zoneStarts.Count - 1 });
+            floor++;
             floorStep = 0;
         }
 
@@ -224,7 +409,6 @@ namespace OnlyUp.EditorTools
         /// </summary>
         static Collider Step(string kind, float gap, float rise, Vector3 size, Material material, bool straight = false)
         {
-            int floor = floors.Count - 1;
             float[] weave = Weaves[floor % Weaves.Length];
             // Harakatlanuvchi ko'prikdan keyingi qadam uning yurish chizig'ini davom ettiradi.
             if (!keepHeading) weaveYaw = Directions[floor % Directions.Length] + (straight ? 0f : weave[floorStep++ % weave.Length]);
@@ -296,97 +480,12 @@ namespace OnlyUp.EditorTools
             box.gameObject.AddComponent<RotatingPlatform>().degreesPerSecond = 30f;
         }
 
-        // ---------- Ushlab qoluvchi maydonlar ----------
-
-        /// <summary>Platforma egallaydigan joy; harakatlanuvchisi uchun butun yurish yo'li.</summary>
-        static Bounds Swept(Collider step)
-        {
-            var bounds = step.bounds;
-            var mover = step.GetComponent<MovingPlatform>();
-            if (mover != null)
-            {
-                var end = bounds;
-                end.center += mover.travel;
-                bounds.Encapsulate(end);
-            }
-            return bounds;
-        }
-
-        /// <summary>
-        /// Har qavatning yo'li ostiga katak-katak maydon yotqiziladi. Pastdagi platformalarga shift
-        /// bo'lib qoladigan kataklar tashlab ketiladi. Birinchi qavat ostida orolning o'zi bor.
-        /// </summary>
-        static List<(Collider deck, int zone)> CatchDecks()
-        {
-            // Aks holda collider.bounds hali yangilanmagan joyni qaytaradi.
-            Physics.SyncTransforms();
-            const float cell = 1.5f, reach = 4.2f;
-            var result = new List<(Collider, int)>();
-            var parent = new GameObject("CatchDecks").transform;
-            var material = Mat("CatchDeck", 0.5f, 0.45f, 0.38f);
-            var swept = route.Select(Swept).ToArray();
-
-            for (int f = 1; f < floors.Count; f++)
-            {
-                var floor = floors[f];
-                int end = f + 1 < floors.Count ? floors[f + 1].first : route.Count - 1;
-                float top = floor.height - CatchDepth;
-
-                var cells = new HashSet<Vector2Int>();
-                for (int i = floor.first; i <= end; i++)
-                {
-                    var area = swept[i];
-                    var min = area.min - new Vector3(reach, 0f, reach);
-                    var max = area.max + new Vector3(reach, 0f, reach);
-                    for (int x = Mathf.FloorToInt(min.x / cell); x <= Mathf.FloorToInt(max.x / cell); x++)
-                    for (int z = Mathf.FloorToInt(min.z / cell); z <= Mathf.FloorToInt(max.z / cell); z++)
-                    {
-                        var point = new Vector3((x + 0.5f) * cell, area.center.y, (z + 0.5f) * cell);
-                        var near = area.ClosestPoint(point) - point;
-                        if (near.magnitude <= reach) cells.Add(new Vector2Int(x, z));
-                    }
-                }
-
-                // Shu qavatdan oldingi yo'lning ustida boshi tegadigan joylar ochiq qoladi.
-                for (int i = 0; i < floor.first; i++)
-                {
-                    var step = swept[i];
-                    if (step.max.y < top - 4.5f || step.max.y > top + 2.5f) continue;
-                    var space = step;
-                    space.Expand(new Vector3(2.4f, 0f, 2.4f));
-                    cells.RemoveWhere(c => (c.x + 1) * cell > space.min.x && c.x * cell < space.max.x &&
-                                           (c.y + 1) * cell > space.min.z && c.y * cell < space.max.z);
-                }
-
-                // Kataklar yirik to'rtburchaklarga birlashtiriladi.
-                int part = 0;
-                while (cells.Count > 0)
-                {
-                    var start = cells.OrderBy(c => c.y).ThenBy(c => c.x).First();
-                    int width = 1, length = 1;
-                    while (cells.Contains(start + new Vector2Int(width, 0))) width++;
-                    while (Enumerable.Range(0, width).All(i => cells.Contains(start + new Vector2Int(i, length)))) length++;
-                    for (int x = 0; x < width; x++)
-                    for (int z = 0; z < length; z++)
-                        cells.Remove(start + new Vector2Int(x, z));
-
-                    var size = new Vector3(width * cell, 0.35f, length * cell);
-                    var center = new Vector3(start.x * cell + size.x * 0.5f, top - size.y * 0.5f,
-                        start.y * cell + size.z * 0.5f);
-                    var box = TestSceneBuilder.Box(parent, $"Deck_{f:00}_{part++}", center, size, material);
-                    result.Add((box.GetComponent<Collider>(), floor.zone));
-                }
-            }
-            Physics.SyncTransforms();
-            return result;
-        }
-
         // ---------- Bezak ----------
 
         /// <summary>
         /// Zonani tanitadigan yirik shakllar. Yo'lga yaqin tushadiganlari qo'yilmaydi.
         /// </summary>
-        static void Decorate(List<(Collider deck, int zone)> decks)
+        static void Decorate(List<Bounds> airspace)
         {
             // Aks holda collider.bounds hali yangilanmagan joyni qaytaradi va bezak yo'lga tushib qoladi.
             Physics.SyncTransforms();
@@ -404,17 +503,14 @@ namespace OnlyUp.EditorTools
                 // Sakrash yoyi va kamera uchun joy.
                 bounds.Expand(new Vector3(7f, 10f, 7f));
                 return bounds;
-            }).Concat(decks.Select(d =>
-            {
-                var bounds = d.deck.bounds;
-                bounds.Expand(new Vector3(2f, 6f, 2f));
-                return bounds;
-            })).ToArray();
+            }).Append(new Bounds(trunkSpace.center, trunkSpace.size + new Vector3(3f, 2f, 3f)))
+                .Concat(airspace).ToArray();
 
             var materials = new[]
             {
                 Mat("SceneBrick", 0.45f, 0.2f, 0.16f), Mat("SceneTank", 0.4f, 0.36f, 0.24f),
-                Mat("SceneSteel", 0.45f, 0.18f, 0.1f), Mat("Rock", 0.42f, 0.4f, 0.38f)
+                Mat("SceneSteel", 0.45f, 0.18f, 0.1f), Mat("Rock", 0.42f, 0.4f, 0.38f),
+                Mat("SceneShack", 0.5f, 0.38f, 0.26f), Mat("Rock", 0.42f, 0.4f, 0.38f)
             };
 
             var random = new System.Random(7);
@@ -434,18 +530,20 @@ namespace OnlyUp.EditorTools
                         0 => new Vector3(Range(4f, 8f), Range(7f, 14f), Range(4f, 8f)),
                         1 => new Vector3(Range(1f, 3f), Range(6f, 16f), Range(1f, 3f)),
                         2 => new Vector3(Range(0.5f, 0.9f), Range(10f, 20f), Range(0.5f, 0.9f)),
+                        4 => new Vector3(Range(2.5f, 5f), Range(7f, 15f), Range(2.5f, 5f)),
                         _ => new Vector3(Range(3f, 9f), Range(3f, 7f), Range(3f, 9f))
                     };
                     var position = anchor + offset + Vector3.up * Range(-4f, 3f);
                     if (zone == 0) position.y = Mathf.Max(position.y, size.y * 0.5f);
 
                     // Burilgan shakl ham sig'ishi uchun diagonal bo'yicha tekshiriladi.
-                    float diagonal = new Vector2(size.x, size.z).magnitude * (zone == 3 ? 1.3f : 1f);
-                    var space = new Bounds(position, new Vector3(diagonal, size.y * (zone == 3 ? 1.5f : 1f), diagonal));
+                    bool rocks = zone == 3 || zone == 5;
+                    float diagonal = new Vector2(size.x, size.z).magnitude * (rocks ? 1.3f : 1f);
+                    var space = new Bounds(position, new Vector3(diagonal, size.y * (rocks ? 1.5f : 1f), diagonal));
                     if (corridor.Any(c => c.Intersects(space))) continue;
 
                     var box = TestSceneBuilder.Box(parent, $"Scenery_{zone}_{placed}", position, size, materials[zone]);
-                    box.transform.rotation = zone == 3
+                    box.transform.rotation = rocks
                         ? Quaternion.Euler(Range(-18f, 18f), Range(0f, 360f), Range(-18f, 18f))
                         : Quaternion.Euler(0f, Range(0f, 90f), 0f);
                     placed++;

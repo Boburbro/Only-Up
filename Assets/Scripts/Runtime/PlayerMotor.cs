@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace OnlyUp
 {
-    public enum MotorState { Grounded, Airborne, Sliding, Hanging, Climbing }
+    public enum MotorState { Grounded, Airborne, Sliding, Hanging, Climbing, Riding }
 
     /// <summary>Yurish, yugurish va sakrash. CharacterController ustida ishlaydi.</summary>
     [RequireComponent(typeof(CharacterController), typeof(PlayerInputReader))]
@@ -33,6 +33,8 @@ namespace OnlyUp
         [SerializeField] float hangDelay = 0.2f;
         [SerializeField] float climbDuration = 0.55f;
         [SerializeField] float regrabDelay = 0.4f;
+        [Tooltip("Zarbadan keyin boshqaruv qaytguncha o'tadigan vaqt")]
+        [SerializeField] float knockControlDelay = 0.5f;
 
         [SerializeField] Transform cameraTransform;
 
@@ -44,6 +46,7 @@ namespace OnlyUp
         float bufferTimer;
         bool jumping;
         bool bouncing;
+        float knockTimer;
 
         // Yer
         Collider ground;
@@ -90,7 +93,10 @@ namespace OnlyUp
             if (dt <= 0f) return;
 
             regrabTimer -= dt;
+            knockTimer -= dt;
 
+            // Minib uchayotganda joyni DragonRide boshqaradi.
+            if (State == MotorState.Riding) return;
             if (State == MotorState.Hanging) { UpdateHang(dt); return; }
             if (State == MotorState.Climbing) { UpdateClimb(dt); return; }
 
@@ -333,6 +339,7 @@ namespace OnlyUp
 
         void MoveHorizontally(float dt)
         {
+            if (knockTimer > 0f) return;
             Vector3 wish = WishDirection();
 
             float speed = input.SprintHeld ? sprintSpeed : walkSpeed;
@@ -381,6 +388,32 @@ namespace OnlyUp
             verticalVelocity = Mathf.Max(verticalVelocity - gravity * multiplier * dt, -maxFallSpeed);
         }
 
+        /// <summary>Zarba: personajni berilgan tezlik bilan uchirib yuboradi.</summary>
+        public void Knockback(Vector3 velocity)
+        {
+            if (State == MotorState.Riding) return;
+            if (State == MotorState.Hanging || State == MotorState.Climbing) ReleaseLedge();
+            carrier = null;
+            carrierVelocity = Vector3.zero;
+            slideSpeed = 0f;
+            jumping = bouncing = false;
+            coyoteTimer = bufferTimer = 0f;
+            horizontalVelocity = new Vector3(velocity.x, 0f, velocity.z);
+            verticalVelocity = velocity.y;
+            knockTimer = knockControlDelay;
+            regrabTimer = 0.25f;
+            IsGrounded = false;
+            State = MotorState.Airborne;
+        }
+
+        /// <summary>Minishni boshlaydi: endi joyni minilayotgan narsa belgilaydi.</summary>
+        public void BeginRide()
+        {
+            Teleport(transform.position);
+            controller.enabled = false;
+            State = MotorState.Riding;
+        }
+
         /// <summary>Personajni boshqa joyga ko'chiradi va tezligini nolga tushiradi.</summary>
         public void Teleport(Vector3 position)
         {
@@ -396,6 +429,7 @@ namespace OnlyUp
             horizontalVelocity = Vector3.zero;
             verticalVelocity = 0f;
             coyoteTimer = bufferTimer = 0f;
+            knockTimer = 0f;
         }
     }
 }

@@ -20,9 +20,9 @@ namespace OnlyUp
     /// </summary>
     public static class SaveSystem
     {
-        public const string SaveKey = "save.data.2";
-        public const string BestHeightKey = "record.world2.height";
-        public const string BestTimeKey = "record.world2.time";
+        public const string SaveKey = "save.data.3";
+        public const string BestHeightKey = "record.world3.height";
+        public const string BestTimeKey = "record.world3.time";
 
         public static bool HasSave => PlayerPrefs.HasKey(SaveKey);
 
