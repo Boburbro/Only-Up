@@ -15,6 +15,7 @@ namespace OnlyUp
 
         PlayerInputReader input;
         Vector3 spawn;
+        Vector3 roomSpawn;
         float spawnYaw;
         SaveData lastSafe;
         float saveTimer;
@@ -28,9 +29,21 @@ namespace OnlyUp
         /// <summary>Xonada o'ynalyaptimi: unda pauza vaqtni to'xtatmaydi va o'yin saqlanmaydi.</summary>
         public bool Multiplayer { get; private set; }
         bool hadPointerLock;
+        Net.NetRoom race;
+
+        /// <summary>Yashirin kod ishlatilgan: bu o'yin natijasi rekord va reytingga yozilmaydi.</summary>
+        public bool Assisted { get; private set; }
+        /// <summary>Xonada start hali berilmagan yoki sanoq ketyapti.</summary>
+        public bool WaitingForStart => race != null && !race.Racing;
+        /// <summary>Xonada hamma "tayyor" bo'lishi kutilyapti: kursor bo'sh turadi.</summary>
+        public bool InLobby => race != null && race.InLobby;
+        /// <summary>Shu o'yin tegishli bo'lgan poyga raqami.</summary>
+        public byte Round { get; private set; }
 
         public event System.Action<bool> PauseChanged;
         public event System.Action ReachedFinish;
+        /// <summary>Xona egasi yangi poyga ochdi va o'yinchi boshlanishga qaytdi.</summary>
+        public event System.Action RaceReset;
 
         public void Configure(PlayerMotor newMotor, ThirdPersonCamera newOrbit, Collider newFinish)
         {
@@ -64,6 +77,7 @@ namespace OnlyUp
             {
                 lastSafe = saved;
                 PlayTime = saved.time;
+                Assisted = saved.assisted;
                 Finished = saved.finished;
                 Place(saved.position, saved.yaw);
             }
@@ -76,7 +90,12 @@ namespace OnlyUp
         {
             // O'yinchilar boshlanishda bir-birining ichida turmasligi uchun yonma-yon qo'yiladi.
             float side = ((int)(room.LocalId % 4) - 1.5f) * 0.9f;
-            Place(spawn + Quaternion.Euler(0f, spawnYaw, 0f) * new Vector3(side, 0f, 0f), spawnYaw);
+            roomSpawn = spawn + Quaternion.Euler(0f, spawnYaw, 0f) * new Vector3(side, 0f, 0f);
+            Place(roomSpawn, spawnYaw);
+            race = room;
+            Round = room.Round;
+            input.Frozen = !room.Racing;
+            if (room.InLobby && orbit != null) orbit.LockCursor(false);
             gameObject.AddComponent<Net.MultiplayerGame>().Configure(room, this);
         }
 
@@ -92,9 +111,16 @@ namespace OnlyUp
             }
             KeepPointerLocked();
             if (Paused && !Multiplayer) return;
+            if (race != null)
+            {
+                FollowRace();
+                if (WaitingForStart) return;
+            }
 
-            if (!Finished) PlayTime += Time.deltaTime;
-            SaveSystem.SubmitHeight(Height);
+            // Poygada vaqt hammada bir xil bo'lishi uchun xona soatidan olinadi.
+            if (!Finished)
+                PlayTime = race != null ? (float)(race.Time - race.RaceStart) : PlayTime + Time.deltaTime;
+            if (!Assisted) SaveSystem.SubmitHeight(Height);
             CheckFinish();
 
             saveTimer += Time.deltaTime;
@@ -104,6 +130,26 @@ namespace OnlyUp
                 dirty = true;
             }
             if (dirty && saveTimer >= autoSaveInterval) Save();
+        }
+
+        void FollowRace()
+        {
+            if (race.Round != Round)
+            {
+                Round = race.Round;
+                SetPaused(false);
+                PlayTime = 0f;
+                Finished = false;
+                Assisted = false;
+                Place(roomSpawn, spawnYaw);
+                if (orbit != null) orbit.LockCursor(false);
+                hadPointerLock = false;
+                RaceReset?.Invoke();
+            }
+            bool frozen = !race.Racing;
+            // Start berilganda kursor qulflanadi (brauzer rad etsa, ekranni bosish kifoya).
+            if (input.Frozen && !frozen && !Paused && orbit != null) orbit.LockCursor(true);
+            input.Frozen = frozen;
         }
 
         /// <summary>
@@ -127,7 +173,7 @@ namespace OnlyUp
         void KeepPointerLocked()
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
-            if (Paused || UI.TouchControls.Needed || orbit == null) { hadPointerLock = false; return; }
+            if (Paused || InLobby || UI.TouchControls.Needed || orbit == null) { hadPointerLock = false; return; }
             if (Cursor.lockState == CursorLockMode.Locked) hadPointerLock = true;
             else if (hadPointerLock) { hadPointerLock = false; SetPaused(true); }
             else if (UnityEngine.InputSystem.Mouse.current?.leftButton.wasPressedThisFrame == true)
@@ -142,6 +188,7 @@ namespace OnlyUp
             lastSafe.map = MapName;
             lastSafe.time = PlayTime;
             lastSafe.finished = Finished;
+            lastSafe.assisted = Assisted;
             SaveSystem.Write(lastSafe);
             saveTimer = 0f;
             dirty = false;
@@ -154,9 +201,14 @@ namespace OnlyUp
                 hit.collider != finish)
                 return;
             Finished = true;
-            SaveSystem.SubmitFinishTime(PlayTime);
+            if (!Assisted)
+            {
+                SaveSystem.SubmitFinishTime(PlayTime);
+                Leaderboard.Record(PlayTime);
+            }
             lastSafe = new SaveData { position = motor.transform.position, yaw = motor.transform.eulerAngles.y };
             Save();
+            Leaderboard.Flush();
             ReachedFinish?.Invoke();
         }
 
@@ -166,8 +218,13 @@ namespace OnlyUp
             Paused = paused;
             Time.timeScale = paused && !Multiplayer ? 0f : 1f;
             input.enabled = !paused;
-            if (orbit != null) orbit.LockCursor(!paused);
-            if (paused) Save();
+            if (orbit != null) orbit.LockCursor(!paused && !InLobby);
+            if (paused)
+            {
+                Save();
+                // Marrada tarmoq bo'lmagan bo'lsa, qayta urinish.
+                Leaderboard.Flush();
+            }
             PauseChanged?.Invoke(paused);
         }
 
@@ -176,7 +233,7 @@ namespace OnlyUp
             if (Multiplayer)
             {
                 // Poyga vaqti davom etadi, o'yinchi faqat boshlanish joyiga qaytadi.
-                Place(spawn, spawnYaw);
+                Place(roomSpawn, spawnYaw);
                 SetPaused(false);
                 return;
             }
@@ -185,6 +242,7 @@ namespace OnlyUp
             dirty = false;
             PlayTime = 0f;
             Finished = false;
+            Assisted = false;
             Place(spawn, spawnYaw);
             SetPaused(false);
         }
@@ -196,7 +254,7 @@ namespace OnlyUp
         public void JumpToHeight(float meters)
         {
             var route = FindAnyObjectByType<CourseRoute>();
-            if (route == null) return;
+            if (route == null || WaitingForStart) return;
             var steps = route.steps;
             int best = -1;
             float bestGap = float.MaxValue;
@@ -214,6 +272,7 @@ namespace OnlyUp
             var top = new Vector3(steps[best].bounds.center.x, steps[best].bounds.max.y + 0.05f,
                 steps[best].bounds.center.z);
             Vector3 ahead = steps[best + 1].bounds.center - top;
+            Assisted = true;
             Place(top, Mathf.Atan2(ahead.x, ahead.z) * Mathf.Rad2Deg);
         }
 

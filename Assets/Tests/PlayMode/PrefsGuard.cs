@@ -9,12 +9,16 @@ namespace OnlyUp.Tests
     /// </summary>
     public class PrefsGuard
     {
-        static readonly string[] Texts = { PlayerProfile.NameKey, SaveSystem.SaveKey };
+        static readonly string[] Texts =
+        {
+            PlayerProfile.NameKey, SaveSystem.SaveKey, Leaderboard.UserKey, Leaderboard.RefreshKey
+        };
         static readonly string[] Numbers =
         {
             PlayerProfile.CharacterKey, GameSettings.InvertKey,
             GameSettings.RenderScaleKey, GameSettings.ShadowsKey, GameSettings.EffectsKey,
-            GameSettings.FpsLimitKey, GameSettings.ShowFpsKey
+            GameSettings.FpsLimitKey, GameSettings.ShowFpsKey,
+            Leaderboard.TimeKey, Leaderboard.DirtyKey
         };
         static readonly string[] Fractions =
         {

@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Eng tez marraga yetganlar: hamma o'qiy oladi; har bir (anonim) o'yinchi faqat o'z yozuvini yozadi
+    // va vaqtini faqat yaxshilaydi. Xarita qayta qurilsa, to'plam nomi ham o'zgaradi (Leaderboard.Collection).
+    match /times_world3/{uid} {
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
+      allow create: if mine(uid) && valid(request.resource.data);
+      allow update: if mine(uid) && valid(request.resource.data)
+                    && request.resource.data.timeMs <= resource.data.timeMs;
+      allow delete: if false;
+    }
+
+    function mine(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function valid(data) {
+      return data.keys().hasOnly(['name', 'timeMs'])
+          && data.keys().hasAll(['name', 'timeMs'])
+          && data.name is string && data.name.size() >= 3 && data.name.size() <= 16
+          // Bir daqiqadan tez ham, bir sutkadan sekin ham bo'lmaydi.
+          && data.timeMs is int && data.timeMs >= 60000 && data.timeMs <= 86400000;
+    }
+  }
+}

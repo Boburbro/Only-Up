@@ -9,6 +9,8 @@ namespace OnlyUp.Net
     {
         public string Name;
         public int Character;
+        /// <summary>Lobbida "tayyorman" deganmi. Xona egasida ishlatilmaydi.</summary>
+        public bool IsReady;
     }
 
     /// <summary>O'yinchining shu lahzadagi holati. Sekundiga ko'p marta yuboriladi.</summary>
@@ -23,6 +25,8 @@ namespace OnlyUp.Net
         public float Height;
         /// <summary>Marraga yetgan vaqti; yetmagan bo'lsa 0.</summary>
         public float FinishTime;
+        /// <summary>Bu holat qaysi poygaga tegishli: eski poyganing marra vaqti yangisiga o'tmaydi.</summary>
+        public byte Round;
 
         public void Write(ref FastBufferWriter writer)
         {
@@ -34,6 +38,7 @@ namespace OnlyUp.Net
             if (HasLedge) writer.WriteValueSafe(Ledge);
             writer.WriteValueSafe(Height);
             writer.WriteValueSafe(FinishTime);
+            writer.WriteValueSafe(Round);
         }
 
         public static PlayerPose Read(ref FastBufferReader reader)
@@ -48,6 +53,7 @@ namespace OnlyUp.Net
             if (pose.HasLedge) reader.ReadValueSafe(out pose.Ledge);
             reader.ReadValueSafe(out pose.Height);
             reader.ReadValueSafe(out pose.FinishTime);
+            reader.ReadValueSafe(out pose.Round);
             return pose;
         }
 

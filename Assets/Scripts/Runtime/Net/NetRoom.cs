@@ -18,12 +18,18 @@ namespace OnlyUp.Net
     {
         public const int MaxPlayers = 8;
         public const float SendInterval = 1f / 15f;
-        const string Version = "tepaga-2";
+        /// <summary>Poyga boshlanishi uchun kamida shuncha o'yinchi kerak.</summary>
+        public const int MinRacers = 2;
+        /// <summary>"Boshlash" bosilgandan startgacha o'tadigan soniya.</summary>
+        public const float Countdown = 3f;
+        const string Version = "tepaga-3";
+        const string RacingReason = "The race has already started. Ask the host to open a new race.";
 
         const string HelloMessage = "hello";
         const string RosterMessage = "roster";
         const string PoseMessage = "pose";
         const string SnapshotMessage = "snapshot";
+        const string ReadyMessage = "ready";
 
         readonly Dictionary<ulong, PlayerInfo> players = new Dictionary<ulong, PlayerInfo>();
         readonly Dictionary<ulong, PlayerPose> poses = new Dictionary<ulong, PlayerPose>();
@@ -49,6 +55,19 @@ namespace OnlyUp.Net
         /// <summary>Xonaga to'liq kirilgan: o'yinni boshlash mumkin.</summary>
         public bool Ready { get; private set; }
         public bool Closed => closed;
+        /// <summary>Poyga boshlanadigan vaqt (<see cref="Time"/> bo'yicha); hali lobbida bo'lsa 0.</summary>
+        public double RaceStart { get; private set; }
+        /// <summary>Nechanchi poyga: xona egasi yangisini ochganda oshadi.</summary>
+        public byte Round { get; private set; }
+        public bool InLobby => RaceStart <= 0.0;
+        /// <summary>Poyga ketyapti: start berilgan va sanoq tugagan.</summary>
+        public bool Racing => !InLobby && clockSynced && Time >= RaceStart;
+        /// <summary>Start berilgan, lekin sanoq hali tugamagan bo'lsa qolgan soniya; aks holda 0.</summary>
+        public float CountdownLeft => InLobby || !clockSynced ? 0f : Mathf.Max(0f, (float)(RaceStart - Time));
+        /// <summary>Xona egasidan boshqa o'yinchilardan nechtasi tayyor.</summary>
+        public int ReadyCount => players.Count(p => p.Key != NetworkManager.ServerClientId && p.Value.IsReady);
+        public bool CanStartRace => IsHost && Ready && InLobby && players.Count >= MinRacers &&
+                                    ReadyCount == players.Count - 1;
         public string CloseReason { get; private set; } = "";
         public ulong LocalId => network != null ? network.LocalClientId : 0;
         public IReadOnlyDictionary<ulong, PlayerInfo> Players => players;
@@ -162,6 +181,7 @@ namespace OnlyUp.Net
             bool own = request.ClientNetworkId == NetworkManager.ServerClientId;
             if (!own && version != Version) response.Reason = "Game version mismatch";
             else if (!own && network.ConnectedClientsIds.Count >= MaxPlayers) response.Reason = "The room is full";
+            else if (!own && !InLobby) response.Reason = RacingReason;
             else response.Approved = true;
             response.CreatePlayerObject = false;
         }
@@ -173,6 +193,7 @@ namespace OnlyUp.Net
             messages.RegisterNamedMessageHandler(RosterMessage, OnRoster);
             messages.RegisterNamedMessageHandler(PoseMessage, OnPose);
             messages.RegisterNamedMessageHandler(SnapshotMessage, OnSnapshot);
+            messages.RegisterNamedMessageHandler(ReadyMessage, OnReady);
         }
 
         void OnConnected(ulong id)
@@ -222,12 +243,15 @@ namespace OnlyUp.Net
             var writer = new FastBufferWriter(64 + players.Count * 160, Allocator.Temp);
             using (writer)
             {
+                writer.WriteValueSafe(Round);
+                writer.WriteValueSafe(RaceStart);
                 writer.WriteValueSafe((byte)players.Count);
                 foreach (var pair in players)
                 {
                     writer.WriteValueSafe(pair.Key);
                     NetText.WriteName(ref writer, pair.Value.Name);
                     writer.WriteValueSafe((byte)pair.Value.Character);
+                    writer.WriteValueSafe(pair.Value.IsReady);
                 }
                 SendToClients(RosterMessage, writer, NetworkDelivery.ReliableFragmentedSequenced);
             }
@@ -236,6 +260,10 @@ namespace OnlyUp.Net
         void OnRoster(ulong sender, FastBufferReader reader)
         {
             if (IsHost || sender != NetworkManager.ServerClientId) return;
+            reader.ReadValueSafe(out byte round);
+            reader.ReadValueSafe(out double raceStart);
+            Round = round;
+            RaceStart = double.IsFinite(raceStart) ? raceStart : 0.0;
             reader.ReadValueSafe(out byte count);
             players.Clear();
             for (int i = 0; i < count; i++)
@@ -244,10 +272,63 @@ namespace OnlyUp.Net
                 var info = new PlayerInfo { Name = NetText.ReadName(ref reader) };
                 reader.ReadValueSafe(out byte character);
                 info.Character = character;
+                reader.ReadValueSafe(out info.IsReady);
                 players[id] = info;
             }
             foreach (var gone in poses.Keys.Where(id => !players.ContainsKey(id)).ToArray()) poses.Remove(gone);
             if (players.ContainsKey(LocalId)) Ready = true;
+        }
+
+        // ---------- Poyga ----------
+
+        /// <summary>Mijoz o'zining tayyorligini bildiradi. Xona egasi o'rniga u startni o'zi beradi.</summary>
+        public void SetReady(bool ready)
+        {
+            if (IsHost || !Ready || closed || !InLobby) return;
+            var writer = new FastBufferWriter(8, Allocator.Temp);
+            using (writer)
+            {
+                writer.WriteValueSafe(Round);
+                writer.WriteValueSafe(ready);
+                network.CustomMessagingManager.SendNamedMessage(ReadyMessage, NetworkManager.ServerClientId, writer,
+                    NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        void OnReady(ulong sender, FastBufferReader reader)
+        {
+            if (!IsHost || !InLobby || !players.TryGetValue(sender, out var info)) return;
+            reader.ReadValueSafe(out byte round);
+            reader.ReadValueSafe(out bool ready);
+            // Oldingi poygadan kechikib kelgan javob hisobga olinmaydi.
+            if (round != Round) return;
+            info.IsReady = ready;
+            players[sender] = info;
+            SendRoster();
+        }
+
+        /// <summary>Xona egasi startni beradi: hamma uchun bir vaqtda sanoq boshlanadi.</summary>
+        public bool StartRace()
+        {
+            if (!CanStartRace) return false;
+            RaceStart = Time + Countdown;
+            SendRoster();
+            return true;
+        }
+
+        /// <summary>Xona egasi hammani boshlanish joyiga, lobbiga qaytaradi.</summary>
+        public void NewRace()
+        {
+            if (!IsHost || !Ready || InLobby) return;
+            RaceStart = 0.0;
+            Round++;
+            foreach (var id in players.Keys.ToArray())
+            {
+                var info = players[id];
+                info.IsReady = false;
+                players[id] = info;
+            }
+            SendRoster();
         }
 
         /// <summary>O'yin har kadrda o'z holatini beradi, yuborish esa belgilangan tezlikda.</summary>

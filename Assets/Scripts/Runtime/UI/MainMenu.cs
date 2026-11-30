@@ -19,6 +19,7 @@ namespace OnlyUp.UI
         Button startButton, continueButton;
         bool newGameArmed;
         RoomPanel rooms;
+        LeaderboardPanel board;
         NetRoom pendingRoom;
         GameObject settings, loading, preview;
         Text loadingLabel;
@@ -55,6 +56,8 @@ namespace OnlyUp.UI
             NetRoom.Current?.Leave();
             if (!string.IsNullOrEmpty(NetRoom.LastMessage)) rooms.Show(NetRoom.LastMessage, false);
             NetRoom.LastMessage = null;
+            // O'tgan o'yindan yuborilmay qolgan natija bo'lsa, ketadi.
+            Leaderboard.Flush();
         }
 
         void OnDestroy() => pendingRoom?.Leave();
@@ -111,10 +114,14 @@ namespace OnlyUp.UI
                 new Vector2(620f, 76f), OpenRooms);
             // Brauzerda "Quit" ishlamaydi: sahifa shunchaki yopiladi.
             bool canQuit = Application.platform != RuntimePlatform.WebGLPlayer;
-            UiKit.Button(panel, "OpenSettings", "Settings", new Vector2(canQuit ? -160f : 0f, -392f),
-                new Vector2(canQuit ? 300f : 620f, 76f), () => settings.SetActive(true));
+            float width = canQuit ? 195f : 300f;
+            float left = canQuit ? -212.5f : -160f;
+            UiKit.Button(panel, "OpenLeaderboard", "Leaderboard", new Vector2(left, -392f),
+                new Vector2(width, 76f), () => board.Show(), null, canQuit ? 28 : 34);
+            UiKit.Button(panel, "OpenSettings", "Settings", new Vector2(canQuit ? 0f : 160f, -392f),
+                new Vector2(width, 76f), () => settings.SetActive(true));
             if (canQuit)
-                UiKit.Button(panel, "Quit", "Quit", new Vector2(160f, -392f), new Vector2(300f, 76f), Quit);
+                UiKit.Button(panel, "Quit", "Quit", new Vector2(-left, -392f), new Vector2(width, 76f), Quit);
 
             if (SaveSystem.BestHeight > 0f)
             {
@@ -124,6 +131,7 @@ namespace OnlyUp.UI
             }
 
             rooms = new RoomPanel(canvas, HostRoom, JoinRoom, CloseRooms);
+            board = new LeaderboardPanel(canvas);
 
             settings = SettingsPanel.Create(canvas, () => settings.SetActive(false));
             settings.SetActive(false);
@@ -137,6 +145,7 @@ namespace OnlyUp.UI
         // ---------- Xona ----------
 
         public RoomPanel Rooms => rooms;
+        public LeaderboardPanel Board => board;
 
         void OpenRooms()
         {

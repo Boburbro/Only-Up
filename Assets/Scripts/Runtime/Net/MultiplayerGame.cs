@@ -26,6 +26,7 @@ namespace OnlyUp.Net
             roster = session.Motor.GetComponent<PlayerCharacter>().Roster;
             WorldClock.Shared = () => room.Time;
             gameObject.AddComponent<UI.RoomHud>().Configure(this, session);
+            gameObject.AddComponent<UI.LobbyPanel>().Configure(this, session);
         }
 
         void LateUpdate()
@@ -54,7 +55,8 @@ namespace OnlyUp.Net
                 Velocity = motor.Velocity,
                 State = motor.State,
                 Height = session.Height,
-                FinishTime = session.Finished ? session.PlayTime : 0f
+                FinishTime = session.Finished ? session.PlayTime : 0f,
+                Round = session.Round
             };
             pose.HasLedge = motor.TryGetLedgeEdge(out pose.Ledge);
             return pose;

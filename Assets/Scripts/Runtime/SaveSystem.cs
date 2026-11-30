@@ -12,6 +12,8 @@ namespace OnlyUp
         public float yaw;
         public float time;
         public bool finished;
+        /// <summary>Yashirin kod ishlatilgan o'yin: natijasi rekord va reytingga yozilmaydi.</summary>
+        public bool assisted;
     }
 
     /// <summary>

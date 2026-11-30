@@ -30,11 +30,16 @@ namespace OnlyUp
         /// <summary>true bo'lsa yurish, sakrash va yugurish tugmalari hisobga olinmaydi.</summary>
         public bool Muted { get; set; }
 
+        /// <summary>Poyga startini kutayotgan o'yinchi joyidan qimirlay olmaydi.</summary>
+        public bool Frozen { get; set; }
+
+        bool Blocked => Muted || Frozen;
+
         public Vector2 Move
         {
             get
             {
-                if (Muted) return Vector2.zero;
+                if (Blocked) return Vector2.zero;
                 Vector2 value = move?.ReadValue<Vector2>() ?? Vector2.zero;
                 return Touch == null || !enabled ? value : Vector2.ClampMagnitude(value + Touch.Move, 1f);
             }
@@ -62,11 +67,11 @@ namespace OnlyUp
             }
         }
 
-        public bool JumpPressed => !Muted && (jump != null && jump.WasPressedThisFrame() || wheelPressed ||
+        public bool JumpPressed => !Blocked && (jump != null && jump.WasPressedThisFrame() || wheelPressed ||
                                               Touch != null && enabled && Touch.JumpPressed);
-        public bool JumpHeld => !Muted && (jump != null && jump.IsPressed() || wheelHold > 0f ||
+        public bool JumpHeld => !Blocked && (jump != null && jump.IsPressed() || wheelHold > 0f ||
                                            Touch != null && enabled && Touch.JumpHeld);
-        public bool SprintHeld => !Muted && (sprint != null && sprint.IsPressed() ||
+        public bool SprintHeld => !Blocked && (sprint != null && sprint.IsPressed() ||
                                              Touch != null && enabled && Touch.Sprinting);
 
         void OnEnable()

@@ -14,7 +14,8 @@ namespace OnlyUp.UI
         DragonStrike[] strikes;
         DragonRide ride;
         GameObject pauseMenu, settings, victory;
-        Button restartButton;
+        Button restartButton, raceButton, againButton;
+        bool raceArmed;
         bool victoryPending;
         bool restartArmed;
         float finishTimer;
@@ -33,6 +34,7 @@ namespace OnlyUp.UI
             Build();
             session.PauseChanged += OnPauseChanged;
             session.ReachedFinish += OnFinish;
+            session.RaceReset += OnRaceReset;
         }
 
         void OnDestroy()
@@ -40,6 +42,7 @@ namespace OnlyUp.UI
             AdBanners.Set(AdBanners.Mode.Hidden);
             session.PauseChanged -= OnPauseChanged;
             session.ReachedFinish -= OnFinish;
+            session.RaceReset -= OnRaceReset;
         }
 
         void Start()
@@ -65,8 +68,12 @@ namespace OnlyUp.UI
         static bool Near(Vector3 a, Vector3 b, float range) =>
             Mathf.Abs(a.y - b.y) < 6f && new Vector2(a.x - b.x, a.z - b.z).sqrMagnitude < range * range;
 
+        /// <summary>Faqat xona egasi hammani yangi poygaga qaytara oladi.</summary>
+        static bool HostsRoom => Net.NetRoom.Current != null && Net.NetRoom.Current.IsHost;
+
         void LateUpdate()
         {
+            if (raceButton != null) raceButton.interactable = !session.InLobby;
             // Sozlamalar va g'alaba oynasi keng: banner ularni to'sib qo'ymasin.
             AdBanners.Set(settings.activeSelf || victory.activeSelf ? AdBanners.Mode.Hidden
                 : session.Paused ? AdBanners.Mode.Clickable : AdBanners.Mode.Visible);
@@ -105,7 +112,7 @@ namespace OnlyUp.UI
             var shade = UiKit.Stretch(canvas, "PauseMenu", new Color(0f, 0f, 0f, 0.55f));
             pauseMenu = shade.gameObject;
             var panel = UiKit.Box(shade, "Window", new Vector2(0.5f, 0.5f), Vector2.zero,
-                new Vector2(720f, 640f), UiKit.Panel);
+                new Vector2(720f, HostsRoom ? 760f : 640f), UiKit.Panel);
             UiKit.Label(panel, session.Multiplayer ? "Menu" : "Paused", new Vector2(0f, 240f), new Vector2(600f, 90f), 64);
             var size = new Vector2(520f, 86f);
             UiKit.Button(panel, "Resume", "Resume", new Vector2(0f, 110f), size,
@@ -113,7 +120,9 @@ namespace OnlyUp.UI
             UiKit.Button(panel, "PauseSettings", "Settings", new Vector2(0f, 0f), size,
                 () => settings.SetActive(true));
             restartButton = UiKit.Button(panel, "Restart", RestartText, new Vector2(0f, -110f), size, Restart);
-            UiKit.Button(panel, "ToMenu", "Main menu", new Vector2(0f, -220f), size, ToMenu);
+            UiKit.Button(panel, "ToMenu", "Main menu", new Vector2(0f, HostsRoom ? -330f : -220f), size, ToMenu);
+            if (HostsRoom)
+                raceButton = UiKit.Button(panel, "NewRace", NewRaceText, new Vector2(0f, -220f), size, AskNewRace);
             pauseMenu.SetActive(false);
 
             BuildVictory(canvas);
@@ -138,11 +147,14 @@ namespace OnlyUp.UI
             finishLabel = UiKit.Label(panel, "", new Vector2(0f, 105f), new Vector2(780f, 250f), 40);
             finishLabel.lineSpacing = 1.25f;
             var size = new Vector2(560f, 86f);
-            UiKit.Button(panel, "PlayAgain", "Play again", new Vector2(0f, -95f), size, () =>
-            {
-                victory.SetActive(false);
-                session.Restart();
-            }, UiKit.Accent);
+            againButton = UiKit.Button(panel, "PlayAgain",
+                HostsRoom ? NewRaceText : session.Multiplayer ? "Back to start" : "Play again",
+                new Vector2(0f, -95f), size, () =>
+                {
+                    victory.SetActive(false);
+                    if (HostsRoom) Net.NetRoom.Current.NewRace();
+                    else session.Restart();
+                }, UiKit.Accent);
             UiKit.Button(panel, "LookAround", "Look around", new Vector2(0f, -200f), size,
                 () => session.SetPaused(false));
             UiKit.Button(panel, "VictoryMenu", "Main menu", new Vector2(0f, -305f), size, ToMenu);
@@ -204,17 +216,40 @@ namespace OnlyUp.UI
             session.Restart();
         }
 
+        const string NewRaceText = "New race for everyone";
+
+        void AskNewRace()
+        {
+            // Hammaning natijasi nolga tushadi, shuning uchun ikki marta so'raladi.
+            if (!raceArmed)
+            {
+                raceArmed = true;
+                UiKit.SetText(raceButton, "Sure? Press again");
+                return;
+            }
+            Net.NetRoom.Current?.NewRace();
+        }
+
+        void OnRaceReset()
+        {
+            victoryPending = false;
+            victory.SetActive(false);
+        }
+
         string RestartText => session.Multiplayer ? "Back to start" : "Restart";
 
         void Disarm()
         {
             restartArmed = false;
             UiKit.SetText(restartButton, RestartText);
+            raceArmed = false;
+            if (raceButton != null) UiKit.SetText(raceButton, NewRaceText);
         }
 
         void ToMenu()
         {
             session.Save();
+            Leaderboard.Flush();
             Net.NetRoom.Current?.Leave();
             SceneManager.LoadScene(GameScenes.MainMenu);
         }

@@ -167,6 +167,8 @@ namespace OnlyUp.Tests
             var game = Object.FindAnyObjectByType<MultiplayerGame>();
             Assert.IsTrue(session.Multiplayer);
             Assert.IsNotNull(game);
+            yield return StartRace(host, guest);
+            yield return Until(() => session.PlayTime > 0f, "Vaqt boshlanmadi");
 
             var pose = Pose(2f, 12f);
             pose.State = MotorState.Airborne;
@@ -202,6 +204,123 @@ namespace OnlyUp.Tests
 
             guest.Leave();
             yield return Until(() => game.Avatars.Count == 0 && hud.Tags.Count == 0, "Chiqqan do'st qolib ketdi");
+        }
+
+        static IEnumerator StartRace(NetRoom host, params NetRoom[] guests)
+        {
+            foreach (var guest in guests) guest.SetReady(true);
+            yield return Until(() => host.CanStartRace, "Tayyorlik yetib bormadi");
+            Assert.IsTrue(host.StartRace());
+            yield return Until(() => host.Racing && guests.All(g => g.Racing), "Poyga boshlanmadi");
+        }
+
+        [UnityTest]
+        public IEnumerator Poyga_hamma_tayyor_bolgandagina_boshlanadi()
+        {
+            var host = Host("Egasi");
+            yield return Until(() => host.Ready, "Xona ochilmadi");
+            Assert.IsTrue(host.InLobby);
+            Assert.IsFalse(host.StartRace(), "Yolg'iz o'yinchi poyga boshlay olmaydi");
+
+            var guest = Join("Dostim");
+            var third = Join("Vali");
+            yield return Until(() => guest.Ready && third.Ready && host.Players.Count == 3, "Ulanmadi");
+            Assert.IsFalse(host.CanStartRace);
+            guest.SetReady(true);
+            yield return Until(() => third.Players[guest.LocalId].IsReady, "Tayyorlik hammaga tarqalmadi");
+            Assert.IsFalse(host.StartRace(), "Bittasi hali tayyor emas");
+            Assert.IsFalse(guest.StartRace(), "Mijoz startni bera olmaydi");
+
+            third.SetReady(true);
+            yield return Until(() => host.CanStartRace, "Ikkinchi tayyorlik yetib bormadi");
+            third.SetReady(false);
+            yield return Until(() => !host.CanStartRace, "Bekor qilish yetib bormadi");
+            third.SetReady(true);
+            yield return Until(() => host.CanStartRace, "Qayta tayyorlik yetib bormadi");
+
+            // Mijozning soati xona egasinikiga moslashib olishi uchun.
+            for (float wait = Time.realtimeSinceStartup + 1f; Time.realtimeSinceStartup < wait;) yield return null;
+            Assert.IsTrue(host.StartRace());
+            yield return Until(() => !guest.InLobby && !third.InLobby, "Start mijozlarga yetmadi");
+            Assert.IsFalse(guest.Racing, "Sanoq tugamasdan boshlandi");
+            Assert.AreEqual(host.RaceStart, guest.RaceStart, 0.001);
+            Assert.Greater(guest.CountdownLeft, 1.5f);
+            Assert.LessOrEqual(guest.CountdownLeft, NetRoom.Countdown + 0.15f);
+
+            var late = Join("Kechikkan");
+            yield return Until(() => late.Closed, "Boshlangan poygaga kirib bo'ldi");
+            StringAssert.Contains("already started", late.CloseReason);
+            yield return Until(() => host.Racing && guest.Racing && third.Racing, "Sanoq tugamadi");
+
+            byte round = host.Round;
+            host.NewRace();
+            yield return Until(() => guest.InLobby && guest.Round == round + 1 &&
+                                     !guest.Players[third.LocalId].IsReady, "Yangi poyga mijozga yetmadi");
+            Assert.IsFalse(host.CanStartRace, "Yangi poygada hamma qaytadan tayyor bo'lishi kerak");
+            // Lobbida yana yangi o'yinchi kira oladi.
+            var next = Join("Yangi");
+            yield return Until(() => next.Ready && host.Players.Count == 4, "Lobbiga kirib bo'lmadi");
+            Assert.AreEqual(host.Round, next.Round);
+        }
+
+        [UnityTest]
+        public IEnumerator Lobbida_oyinchi_qimirlamaydi_va_vaqt_yurmaydi()
+        {
+            PlayerProfile.Nickname = "Dostim";
+            var host = Host("Egasi");
+            var guest = Join("Dostim", 1);
+            yield return Until(() => guest.Ready && host.Players.Count == 2, "Ulanmadi");
+            // Mijoz tomoni: sahna mijoz xonasi bilan ochiladi.
+            NetRoom.Current = guest;
+            yield return EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/Scenes/World.unity",
+                new LoadSceneParameters(LoadSceneMode.Additive));
+            SceneManager.SetActiveScene(SceneManager.GetSceneByName("World"));
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            for (int i = 0; i < 90; i++) yield return null;
+
+            var session = Object.FindAnyObjectByType<GameSession>();
+            var input = session.Motor.GetComponent<PlayerInputReader>();
+            var lobby = Object.FindAnyObjectByType<LobbyPanel>();
+            Assert.IsTrue(lobby.WindowVisible);
+            StringAssert.Contains("Dostim (you)  -  not ready", lobby.ListText);
+            Assert.AreEqual(0f, session.PlayTime, "Startdan oldin vaqt yurdi");
+
+            Vector3 start = session.Motor.transform.position;
+            Press(keyboard.wKey);
+            for (float wait = Time.realtimeSinceStartup + 0.7f; Time.realtimeSinceStartup < wait;) yield return null;
+            Assert.IsTrue(input.Frozen);
+            Assert.Less(Vector3.Distance(start, session.Motor.transform.position), 0.1f, "Startdan oldin yurdi");
+            session.JumpToHeight(100f);
+            Assert.Less(Vector3.Distance(start, session.Motor.transform.position), 0.1f);
+
+            // Menyu ochilsa lobbi yashiriladi.
+            session.SetPaused(true);
+            yield return null;
+            Assert.IsFalse(lobby.WindowVisible);
+            session.SetPaused(false);
+            yield return null;
+
+            lobby.ActionButton.onClick.Invoke();
+            yield return Until(() => host.CanStartRace, "Tugma tayyorlikni yubormadi");
+            yield return Until(() => lobby.ListText.Contains("Dostim (you)  -  READY"), "Ro'yxat yangilanmadi");
+            Assert.IsTrue(host.StartRace());
+            yield return Until(() => lobby.CountdownText.Length > 0, "Sanoq ko'rinmadi");
+            Assert.IsFalse(lobby.WindowVisible);
+            Assert.AreEqual(0f, session.PlayTime);
+
+            yield return Until(() => guest.Racing, "Poyga boshlanmadi");
+            for (float wait = Time.realtimeSinceStartup + 0.8f; Time.realtimeSinceStartup < wait;) yield return null;
+            Release(keyboard.wKey);
+            Assert.IsFalse(input.Frozen);
+            Assert.Greater(Vector3.Distance(start, session.Motor.transform.position), 0.3f, "Startdan keyin yurmadi");
+            Assert.AreEqual(guest.Time - guest.RaceStart, session.PlayTime, 0.1);
+
+            // Xona egasi yangi poyga ochsa, o'yinchi boshlanishga qaytadi va vaqt nolga tushadi.
+            host.NewRace();
+            yield return Until(() => session.PlayTime == 0f && lobby.WindowVisible, "Yangi lobbi ochilmadi");
+            for (int i = 0; i < 20; i++) yield return null;
+            Assert.IsTrue(input.Frozen);
+            Assert.Less(Vector3.Distance(start, session.Motor.transform.position), 0.2f);
         }
 
         [UnityTest]

@@ -81,7 +81,8 @@ namespace OnlyUp.UI
                 bool mine = pair.Key == room.LocalId;
                 room.Poses.TryGetValue(pair.Key, out var pose);
                 float height = mine ? session.Height : pose.Height;
-                float finish = mine ? (session.Finished ? session.PlayTime : 0f) : pose.FinishTime;
+                float finish = mine ? (session.Finished ? session.PlayTime : 0f)
+                    : pose.Round == room.Round ? pose.FinishTime : 0f;
                 return (name: pair.Value.Name + (mine ? " (you)" : ""), height, finish);
             });
             return string.Join("\n", rows
