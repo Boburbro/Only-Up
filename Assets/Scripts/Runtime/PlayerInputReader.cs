@@ -27,10 +27,14 @@ namespace OnlyUp
         /// <summary>Telefonda ekran tugmalari; kompyuterda null.</summary>
         public UI.TouchControls Touch { get; set; }
 
+        /// <summary>true bo'lsa yurish, sakrash va yugurish tugmalari hisobga olinmaydi.</summary>
+        public bool Muted { get; set; }
+
         public Vector2 Move
         {
             get
             {
+                if (Muted) return Vector2.zero;
                 Vector2 value = move?.ReadValue<Vector2>() ?? Vector2.zero;
                 return Touch == null || !enabled ? value : Vector2.ClampMagnitude(value + Touch.Move, 1f);
             }
@@ -58,11 +62,12 @@ namespace OnlyUp
             }
         }
 
-        public bool JumpPressed => jump != null && jump.WasPressedThisFrame() || wheelPressed ||
-                                   Touch != null && enabled && Touch.JumpPressed;
-        public bool JumpHeld => jump != null && jump.IsPressed() || wheelHold > 0f || Touch != null && enabled && Touch.JumpHeld;
-        public bool SprintHeld => sprint != null && sprint.IsPressed() ||
-                                  Touch != null && enabled && Touch.Sprinting;
+        public bool JumpPressed => !Muted && (jump != null && jump.WasPressedThisFrame() || wheelPressed ||
+                                              Touch != null && enabled && Touch.JumpPressed);
+        public bool JumpHeld => !Muted && (jump != null && jump.IsPressed() || wheelHold > 0f ||
+                                           Touch != null && enabled && Touch.JumpHeld);
+        public bool SprintHeld => !Muted && (sprint != null && sprint.IsPressed() ||
+                                             Touch != null && enabled && Touch.Sprinting);
 
         void OnEnable()
         {

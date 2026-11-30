@@ -88,6 +88,35 @@ namespace OnlyUp.Tests
         }
 
         [UnityTest]
+        public IEnumerator Ulkan_bezaklar_yol_ustini_tosmaydi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var route = Object.FindAnyObjectByType<CourseRoute>().steps;
+            // Fizik chegarasi yo'q bezak ham yo'lni ko'zdan to'sadi, shuning uchun ko'rinishi tekshiriladi.
+            // Tog'lar alohida tekshiriladi; bulut va dengiz esa to'siq emas.
+            var large = new[] { "WorldArt", "Scenery", "Landscape" }
+                .SelectMany(n => GameObject.Find(n).GetComponentsInChildren<MeshRenderer>())
+                .Where(r => r.enabled && Mathf.Max(r.bounds.size.x, r.bounds.size.y, r.bounds.size.z) > 8f)
+                .Where(r => r.name.StartsWith("rock"))
+                .ToArray();
+            Assert.Greater(large.Length, 8, "Katta toshlar topilmadi: tekshiruv ishlamayapti");
+            var blocked = new System.Collections.Generic.List<string>();
+            foreach (var rock in large)
+            {
+                var near = route.Where(step =>
+                {
+                    var space = step.bounds;
+                    space.Expand(new Vector3(8f, 8f, 8f));
+                    return space.Intersects(rock.bounds);
+                }).ToArray();
+                if (near.Length > 0)
+                    blocked.Add($"{rock.name} o'lcham {rock.bounds.size} joy {rock.bounds.center}: " +
+                                $"{near.Length} ta platforma, birinchisi {near[0].name}");
+            }
+            Assert.IsEmpty(blocked, string.Join("\n", blocked));
+        }
+
+        [UnityTest]
         public IEnumerator Balanddan_yiqilgan_oyinchi_pastga_tushib_ketadi()
         {
             yield return Open("Assets/Scenes/World.unity");
@@ -216,6 +245,93 @@ namespace OnlyUp.Tests
             Assert.IsFalse(session.Finished);
             Assert.Less(session.Height, 0.2f);
             Assert.AreEqual(1f, Time.timeScale);
+        }
+
+        // ---------- Yashirin kod ----------
+
+        IEnumerator Type(string text)
+        {
+            foreach (char c in text)
+            {
+                var key = c == ' ' ? keyboard.spaceKey
+                    : char.IsDigit(c) ? keyboard[c == '0' ? Key.Digit0 : Key.Digit1 + (c - '1')]
+                    : keyboard[Key.A + (c - 'a')];
+                Press(key);
+                for (int i = 0; i < 4; i++) yield return null;
+                Release(key);
+                for (int i = 0; i < 4; i++) yield return null;
+            }
+        }
+
+        IEnumerator Enter()
+        {
+            Press(keyboard.enterKey);
+            yield return null;
+            Release(keyboard.enterKey);
+            for (int i = 0; i < 30; i++) yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator Yashirin_kod_sorlgan_balandlikdagi_platformaga_otkazadi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var session = Object.FindAnyObjectByType<GameSession>();
+            var hud = Object.FindAnyObjectByType<UI.GameHud>();
+            var start = motor.transform.position;
+
+            yield return Type("bobur cheat 100");
+            // Enter bosilguncha hech narsa bo'lmaydi: personaj yurmaydi ham, sakramaydi ham.
+            Assert.Less(Vector3.Distance(start, motor.transform.position), 0.05f, "Yozish paytida qimirladi");
+            Assert.AreEqual("", hud.HintText);
+
+            yield return Enter();
+            Assert.That(session.Height, Is.InRange(97f, 103f));
+            Assert.IsTrue(motor.IsGrounded, "Platforma ustida turmayapti");
+            Assert.IsFalse(motor.GetComponent<PlayerInputReader>().Muted);
+
+            // Boshqaruv qaytgan: Space yana sakratadi.
+            float height = motor.transform.position.y;
+            Press(keyboard.spaceKey);
+            for (int i = 0; i < 15; i++) yield return null;
+            Release(keyboard.spaceKey);
+            Assert.Greater(motor.transform.position.y, height + 0.5f);
+        }
+
+        [UnityTest]
+        public IEnumerator Yashirin_kod_har_xil_balandlikda_ishlaydi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var session = Object.FindAnyObjectByType<GameSession>();
+            foreach (int meters in new[] { 250, 30, 190, 999 })
+            {
+                yield return Type("bobur cheat " + meters);
+                yield return Enter();
+                Assert.That(session.Height, Is.InRange(Mathf.Min(meters, 297) - 5f, Mathf.Min(meters, 300) + 5f),
+                    meters + " m");
+                Assert.IsTrue(motor.IsGrounded, meters + " m: yerda emas");
+                Assert.IsFalse(session.Finished, "Marraning o'ziga qo'ymasligi kerak");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Chala_yoki_xato_kod_ishlamaydi()
+        {
+            yield return Open("Assets/Scenes/World.unity");
+            var input = motor.GetComponent<PlayerInputReader>();
+            var start = motor.transform.position;
+            foreach (var text in new[] { "cheat 100", "bobur cheat ", "bobur 100" })
+            {
+                yield return Type(text);
+                yield return Enter();
+                Assert.Less(motor.transform.position.y, start.y + 2f, text);
+            }
+            Assert.IsFalse(input.Muted, "Xato koddan keyin boshqaruv qotib qoldi");
+
+            // Chala qoldirilgan yozuv bir necha soniyadan keyin unutiladi.
+            yield return Type("bobur");
+            Assert.IsTrue(input.Muted);
+            for (int i = 0; i < 330; i++) yield return null;
+            Assert.IsFalse(input.Muted);
         }
 
         // ---------- Ajdarholar ----------

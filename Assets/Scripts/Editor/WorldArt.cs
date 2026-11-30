@@ -32,7 +32,7 @@ namespace OnlyUp.EditorTools
             BuildStartIsland();
             BuildIslandProps(route);
             BuildSea(art);
-            DistantRocks();
+            DistantRocks(route);
             var camera = Camera.main;
             Atmosphere.Apply(camera, 0.0021f);
             BuildLandscape(route);
@@ -645,7 +645,8 @@ namespace OnlyUp.EditorTools
         }
 
         /// <summary>Ufqdagi uchib turgan katta qoyalar (rasmdagidek).</summary>
-        static void DistantRocks()
+        /// <summary>Uzoqdagi ulkan toshlar. Fizik chegarasi yo'q, shuning uchun yo'ldan ancha narida turadi.</summary>
+        static void DistantRocks(List<Collider> route)
         {
             string[] parts = { "rock01", "rock02", "rock04", "rock05", "rock06" };
             for (int i = 0; i < 9; i++)
@@ -653,6 +654,11 @@ namespace OnlyUp.EditorTools
                 var direction = Quaternion.Euler(0f, i * 40f + Range(-14f, 14f), 0f) * Vector3.forward;
                 float scale = Range(18f, 48f);
                 var position = direction * Range(180f, 340f) + Vector3.up * Range(15f, 150f);
+                // Yo'l uzun va boshlanish joyidan uzoqqa ketadi: tosh yo'lga yaqin tushsa, tashqariga suriladi.
+                float clearance = scale + 45f;
+                bool Crowded() => route.Any(step => Vector2.Distance(new Vector2(position.x, position.z),
+                    new Vector2(step.bounds.center.x, step.bounds.center.z)) < clearance);
+                for (int push = 0; push < 100 && Crowded(); push++) position += direction * 10f;
                 var rock = ArtKit.Fit(art, "rock_moss_set_01", parts[random.Next(parts.Length)], position,
                     new Vector3(scale, scale * Range(0.6f, 1.2f), scale * 0.8f),
                     Quaternion.Euler(Range(-12f, 12f), Range(0f, 360f), Range(-12f, 12f)));

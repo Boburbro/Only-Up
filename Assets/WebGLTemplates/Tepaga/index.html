@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="google-adsense-account" content="ca-pub-4309572988121078">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-    <title>TEPAGA!</title>
+    <meta name="description" content="TEPAGA! is a free 3D climbing game in your browser. Jump from platform to platform, ride an ice dragon and reach the top, alone or with friends.">
+    <title>TEPAGA! - free 3D climbing game</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #151a24; }
       /* O'yin oynasi brauzer oynasini to'liq egallaydi. */
@@ -16,6 +17,10 @@
       #message { max-width: 80vw; text-align: center; font-variant-numeric: tabular-nums; }
       /* Matn paydo bo'lganda ustidagi chiziq sakramasligi uchun joy oldindan band qilinadi. */
       #hint { max-width: min(360px, 80vw); min-height: 3em; text-align: center; font-size: 14px; line-height: 1.5; opacity: 0.7; }
+      #intro { max-width: min(460px, 86vw); text-align: center; font-size: 14px; line-height: 1.5; }
+      #intro h1, #intro p { margin: 0 0 8px; }
+      #intro h1 { font-size: 16px; }
+      #intro a { color: #8fc2ff; }
       #fullscreen { position: fixed; right: 12px; bottom: 12px; display: none; padding: 8px 12px; border: 0; border-radius: 6px; background: rgba(21, 26, 36, 0.65); color: #fff; font: 14px sans-serif; cursor: pointer; }
       #privacy { position: fixed; right: 112px; bottom: 20px; color: #fff; opacity: 0.7; font: 12px sans-serif; text-shadow: 0 1px 2px #000; }
       /* Yon bannerlar. Balandlik oynaga, eni 160x600 nisbatiga moslashadi. */
@@ -39,6 +44,12 @@
       <div id="bar"><div id="fill"></div></div>
       <div id="message">Connecting...</div>
       <div id="hint"></div>
+      <div id="intro">
+        <h1>A free 3D climbing game in your browser</h1>
+        <p>Start on a small island and climb about 300 metres through six zones. Jump across crates, pipes, steel girders, floating rocks, tin roofs and giant mushrooms. Watch out for the ice dragon, and ride it across the sea. There are no safety nets: miss a jump and you fall.</p>
+        <p>Play alone, or create a room for up to 8 players and climb together.</p>
+        <p><a href="about.html" target="_blank" rel="noopener">About the game and how to play</a></p>
+      </div>
     </div>
     <button id="fullscreen" type="button" tabindex="-1">Fullscreen</button>
     <script src="banners.js"></script>

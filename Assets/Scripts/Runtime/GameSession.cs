@@ -68,6 +68,7 @@ namespace OnlyUp
                 Place(saved.position, saved.yaw);
             }
             if (Multiplayer) JoinRoom(Net.NetRoom.Current);
+            gameObject.AddComponent<CheatCode>();
             GameSettings.Apply();
         }
 
@@ -186,6 +187,34 @@ namespace OnlyUp
             Finished = false;
             Place(spawn, spawnYaw);
             SetPaused(false);
+        }
+
+        /// <summary>
+        /// O'yinchini balandligi so'ralganiga eng yaqin qimirlamaydigan platforma ustiga qo'yadi va
+        /// keyingi platformaga qaratadi. Marraning o'zi tanlanmaydi.
+        /// </summary>
+        public void JumpToHeight(float meters)
+        {
+            var route = FindAnyObjectByType<CourseRoute>();
+            if (route == null) return;
+            var steps = route.steps;
+            int best = -1;
+            float bestGap = float.MaxValue;
+            for (int i = 0; i < steps.Length - 1; i++)
+            {
+                if (steps[i].GetComponent<CarryingSurface>() != null || steps[i].GetComponent<BouncePad>() != null)
+                    continue;
+                float gap = Mathf.Abs(steps[i].bounds.max.y - spawn.y - meters);
+                if (gap >= bestGap) continue;
+                bestGap = gap;
+                best = i;
+            }
+            if (best < 0) return;
+
+            var top = new Vector3(steps[best].bounds.center.x, steps[best].bounds.max.y + 0.05f,
+                steps[best].bounds.center.z);
+            Vector3 ahead = steps[best + 1].bounds.center - top;
+            Place(top, Mathf.Atan2(ahead.x, ahead.z) * Mathf.Rad2Deg);
         }
 
         void Place(Vector3 position, float yaw)
