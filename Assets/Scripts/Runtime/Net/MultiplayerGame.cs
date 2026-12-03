@@ -17,6 +17,19 @@ namespace OnlyUp.Net
         bool leaving;
 
         public NetRoom Room => room;
+
+        /// <summary>Shu poygada hali yurgan boshqa o'yinchilardan eng balanddagisi; bo'lmasa null.</summary>
+        public RemoteAvatar Leader()
+        {
+            RemoteAvatar best = null;
+            foreach (var pair in avatars)
+            {
+                var pose = pair.Value.Pose;
+                if (pose.Round != room.Round || pose.Drowned) continue;
+                if (best == null || pose.Height > best.Pose.Height) best = pair.Value;
+            }
+            return best;
+        }
         public IReadOnlyDictionary<ulong, RemoteAvatar> Avatars => avatars;
 
         public void Configure(NetRoom newRoom, GameSession newSession)
@@ -56,7 +69,9 @@ namespace OnlyUp.Net
                 State = motor.State,
                 Height = session.Height,
                 FinishTime = session.Finished ? session.PlayTime : 0f,
-                Round = session.Round
+                Round = session.Round,
+                // Yutqazgan ham poygadan chiqqan hisoblanadi: kamera uni kuzatmaydi.
+                Drowned = session.Out
             };
             pose.HasLedge = motor.TryGetLedgeEdge(out pose.Ledge);
             return pose;

@@ -25,16 +25,16 @@ namespace OnlyUp.UI
             var title = UiKit.Label(panel, "LEADERBOARD", new Vector2(0f, 420f), new Vector2(800f, 80f), 60,
                 UiKit.Accent);
             title.fontStyle = FontStyle.Bold;
-            UiKit.Label(panel, "Fastest times to the top",
+            UiKit.Label(panel, "Highest climbers. Same height: the faster one is first.",
                 new Vector2(0f, 360f), new Vector2(800f, 40f), 26, UiKit.Muted);
 
-            names = UiKit.Label(panel, "", new Vector2(-110f, 10f), new Vector2(540f, 640f), 32, null,
+            names = UiKit.Label(panel, "", new Vector2(-150f, 10f), new Vector2(460f, 640f), 32, null,
                 TextAnchor.UpperLeft);
-            results = UiKit.Label(panel, "", new Vector2(230f, 10f), new Vector2(300f, 640f), 32, null,
+            results = UiKit.Label(panel, "", new Vector2(190f, 10f), new Vector2(380f, 640f), 32, null,
                 TextAnchor.UpperRight);
             status = UiKit.Label(panel, "", new Vector2(0f, 60f), new Vector2(740f, 120f), 32, UiKit.Muted);
 
-            UiKit.Label(panel, "Reach the top to get your time and nickname on this list.",
+            UiKit.Label(panel, "Climb at least 10 m to get your nickname on this list.",
                 new Vector2(0f, -340f), new Vector2(800f, 40f), 24, UiKit.Muted);
             UiKit.Button(panel, "CloseLeaderboard", "Back", new Vector2(0f, -420f), new Vector2(360f, 76f),
                 Hide);
@@ -67,13 +67,14 @@ namespace OnlyUp.UI
                 status.text = "Couldn't load the leaderboard. Check your connection and try again.";
                 return;
             }
-            status.text = entries.Count == 0 ? "Nobody has reached the top yet. Be the first!" : "";
+            status.text = entries.Count == 0 ? "No results yet. Be the first!" : "";
             names.text = string.Join("\n",
                 entries.Select((e, i) => $"{i + 1}. {e.Name}" + (e.Mine ? " (you)" : "")));
             results.text = string.Join("\n", entries.Select(Result));
         }
 
         static string Result(Leaderboard.Entry entry) =>
+            $"{SaveSystem.FormatHeight(entry.HeightDm / 10f)}   " +
             $"{SaveSystem.FormatTime(entry.TimeMs / 1000)}.{entry.TimeMs % 1000 / 100}";
     }
 }

@@ -16,7 +16,10 @@ namespace OnlyUp.UI
 
         InputField nameInput;
         Text errorLabel, characterLabel;
-        Button startButton, continueButton;
+        Button startButton, continueButton, modeButton, googleButton;
+        Text googleStatus;
+        bool awaitingGoogle;
+        static bool floodSelected;
         bool newGameArmed;
         RoomPanel rooms;
         LeaderboardPanel board;
@@ -32,6 +35,8 @@ namespace OnlyUp.UI
         public Button StartButton => startButton;
         public string ErrorText => errorLabel.text;
         public Button ContinueButton => continueButton;
+        public bool FloodSelected => floodSelected;
+        public string GoogleText => googleStatus != null ? googleStatus.text : "";
 
         public void Configure(CharacterRoster newRoster, Transform spot)
         {
@@ -51,6 +56,7 @@ namespace OnlyUp.UI
             nameInput.SetTextWithoutNotify(PlayerProfile.Nickname);
             Select(PlayerProfile.CharacterIndex);
             Validate();
+            SelectFlood(floodSelected);
 
             // Xonadan chiqqan yoki chiqarilgan bo'lsak, sababi ko'rsatiladi.
             NetRoom.Current?.Leave();
@@ -64,6 +70,7 @@ namespace OnlyUp.UI
 
         void Update()
         {
+            PollGoogle();
             // Personaj sekin tebranib turadi, orqasi bilan qolib ketmaydi.
             if (previewSpot != null)
                 previewSpot.localRotation = Quaternion.Euler(0f,
@@ -110,8 +117,10 @@ namespace OnlyUp.UI
             if (saved)
                 continueButton = UiKit.Button(panel, "Continue", "Continue", new Vector2(-160f, -185f),
                     new Vector2(300f, 100f), ContinueGame, UiKit.Accent, 34);
-            UiKit.Button(panel, "OpenRooms", "Play with friends", new Vector2(0f, -300f),
-                new Vector2(620f, 76f), OpenRooms);
+            UiKit.Button(panel, "OpenRooms", "Play with friends", new Vector2(-120f, -300f),
+                new Vector2(380f, 76f), OpenRooms);
+            modeButton = UiKit.Button(panel, "Mode", "", new Vector2(200f, -300f), new Vector2(220f, 76f),
+                () => SelectFlood(!floodSelected), null, 28);
             // Brauzerda "Quit" ishlamaydi: sahifa shunchaki yopiladi.
             bool canQuit = Application.platform != RuntimePlatform.WebGLPlayer;
             float width = canQuit ? 195f : 300f;
@@ -130,6 +139,8 @@ namespace OnlyUp.UI
                 UiKit.Label(panel, record, new Vector2(0f, -455f), new Vector2(700f, 36f), 24, UiKit.Muted);
             }
 
+            if (GoogleAuth.Supported) BuildGoogle(canvas);
+
             rooms = new RoomPanel(canvas, HostRoom, JoinRoom, CloseRooms);
             board = new LeaderboardPanel(canvas);
 
@@ -140,6 +151,78 @@ namespace OnlyUp.UI
             loadingLabel = UiKit.Label(loading.transform, "Loading...", Vector2.zero,
                 new Vector2(900f, 80f), 48);
             loading.SetActive(false);
+        }
+
+        /// <summary>Classic yoki Flood. "Davom etish" har doim saqlangan Classic o'yinini ochadi.</summary>
+        public void SelectFlood(bool flood)
+        {
+            floodSelected = flood;
+            newGameArmed = false;
+            UiKit.SetText(modeButton, flood ? "Mode: Flood" : "Mode: Classic");
+            UiKit.SetText(startButton, flood ? "Play flood" : continueButton != null ? "New game" : "Start");
+        }
+
+        // ---------- Google ----------
+
+        /// <summary>Ixtiyoriy kirish: mehmon ham o'ynaydi va jadvalga tushadi.</summary>
+        void BuildGoogle(Transform canvas)
+        {
+            GoogleAuth.Prepare?.Invoke();
+            googleButton = UiKit.Button(canvas, "Google", "", Vector2.zero, new Vector2(440f, 76f), PressGoogle,
+                UiKit.Panel, 28);
+            var rect = (RectTransform)googleButton.transform;
+            rect.anchorMin = rect.anchorMax = new Vector2(1f, 0f);
+            rect.anchoredPosition = new Vector2(-260f, 170f);
+            googleStatus = UiKit.Label(canvas, "", new Vector2(-260f, 235f), new Vector2(480f, 44f), 24,
+                Color.white, TextAnchor.MiddleCenter, new Vector2(1f, 0f));
+            googleStatus.gameObject.AddComponent<Shadow>().effectColor = Color.black;
+            RefreshGoogle(Leaderboard.SignedInWithGoogle ? "Signed in with Google" : "");
+        }
+
+        void RefreshGoogle(string status)
+        {
+            UiKit.SetText(googleButton, Leaderboard.SignedInWithGoogle ? "Sign out" : "Sign in with Google");
+            googleStatus.text = status;
+        }
+
+        void PressGoogle()
+        {
+            if (Leaderboard.SignedInWithGoogle)
+            {
+                Leaderboard.SignOut();
+                RefreshGoogle("Signed out");
+                return;
+            }
+            awaitingGoogle = true;
+            googleStatus.text = "Waiting for Google...";
+            GoogleAuth.Open();
+        }
+
+        void PollGoogle()
+        {
+            if (!awaitingGoogle) return;
+            string result = GoogleAuth.Poll();
+            if (string.IsNullOrEmpty(result)) return;
+            awaitingGoogle = false;
+            if (!result.StartsWith("ok:"))
+            {
+                RefreshGoogle(result.StartsWith("err:") ? result.Substring(4) : result);
+                return;
+            }
+            googleStatus.text = "Signing in...";
+            googleButton.interactable = false;
+            Leaderboard.SignInWithGoogle(result.Substring(3), error =>
+            {
+                // Javob kelguncha sahna almashgan bo'lishi mumkin.
+                if (this == null) return;
+                googleButton.interactable = true;
+                if (nameInput.text.Length == 0)
+                {
+                    nameInput.SetTextWithoutNotify(PlayerProfile.Nickname);
+                    Validate();
+                }
+                RefreshGoogle(error ?? "Signed in with Google");
+            });
         }
 
         // ---------- Xona ----------
@@ -166,7 +249,11 @@ namespace OnlyUp.UI
             rooms.Root.SetActive(false);
         }
 
-        void HostRoom() => Connect("Creating a room...", (room, info) => room.HostOnlineAsync(info));
+        void HostRoom() => Connect("Creating a room...", async (room, info) =>
+        {
+            await room.HostOnlineAsync(info);
+            room.SetFlood(floodSelected);
+        });
 
         void JoinRoom(string code)
         {
@@ -257,6 +344,12 @@ namespace OnlyUp.UI
         public void StartGame()
         {
             if (!CanStart()) return;
+            // Flood saqlangan o'yinga tegmaydi, shuning uchun tasdiq so'ralmaydi.
+            if (floodSelected)
+            {
+                Launch(false, true);
+                return;
+            }
             if (continueButton != null && !newGameArmed)
             {
                 newGameArmed = true;
@@ -274,8 +367,9 @@ namespace OnlyUp.UI
 
         bool CanStart() => !starting && PlayerProfile.NameError(nameInput.text) == null;
 
-        void Launch(bool resume)
+        void Launch(bool resume, bool flood = false)
         {
+            GameSession.FloodRequested = flood;
             starting = true;
             Validate();
             GameSession.ContinueRequested = resume;

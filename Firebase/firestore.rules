@@ -12,6 +12,27 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Eng baland chiqqanlar: avval balandlik, teng bo'lsa vaqt. Ikkalasi bitta "score" soniga yig'iladi,
+    // shunda saralash uchun qo'shimcha indeks kerak bo'lmaydi. Natija faqat yaxshilanadi.
+    match /runs_world3/{uid} {
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
+      allow create: if mine(uid) && validRun(request.resource.data);
+      allow update: if mine(uid) && validRun(request.resource.data)
+                    && request.resource.data.score >= resource.data.score;
+      allow delete: if false;
+    }
+
+    function validRun(data) {
+      return data.keys().hasOnly(['name', 'heightDm', 'timeMs', 'score'])
+          && data.keys().hasAll(['name', 'heightDm', 'timeMs', 'score'])
+          && data.name is string && data.name.size() >= 3 && data.name.size() <= 16
+          && data.heightDm is int && data.heightDm >= 100 && data.heightDm <= 3500
+          // Bir metrga kamida 0.2 soniya: bundan tez ko'tarilib bo'lmaydi.
+          && data.timeMs is int && data.timeMs >= data.heightDm * 20 && data.timeMs <= 86400000
+          && data.score is int && data.score == data.heightDm * 100000000 + 99999999 - data.timeMs;
+    }
+
     function mine(uid) {
       return request.auth != null && request.auth.uid == uid;
     }

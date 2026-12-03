@@ -7,6 +7,8 @@ namespace OnlyUp
     {
         /// <summary>Menyu "Davom etish" bosilganda true qiladi.</summary>
         public static bool ContinueRequested;
+        /// <summary>Menyuda Flood rejimi tanlangan. Xonada rejimni xona egasi tanlaydi.</summary>
+        public static bool FloodRequested;
 
         [SerializeField] PlayerMotor motor;
         [SerializeField] ThirdPersonCamera orbit;
@@ -19,10 +21,15 @@ namespace OnlyUp
         float spawnYaw;
         SaveData lastSafe;
         float saveTimer;
+        float boardTimer;
         bool dirty;
+        /// <summary>O'yin davomida reytingga shuncha soniyada bir yuboriladi (brauzer oynasi yopilsa ham qoladi).</summary>
+        const float BoardInterval = 30f;
 
         public PlayerMotor Motor => motor;
         public float Height => Mathf.Max(0f, motor.transform.position.y - spawn.y);
+        /// <summary>Marra balandligi: marraga yetgan hammaning natijasi shu songa teng.</summary>
+        public float SummitHeight => finish != null ? finish.bounds.max.y - spawn.y : float.MaxValue;
         public float PlayTime { get; private set; }
         public bool Paused { get; private set; }
         public bool Finished { get; private set; }
@@ -30,6 +37,25 @@ namespace OnlyUp
         public bool Multiplayer { get; private set; }
         bool hadPointerLock;
         Net.NetRoom race;
+        bool soloFlood;
+        FloodRun flood;
+
+        /// <summary>Suv ko'tarilayotgan rejim.</summary>
+        public bool IsFlood => race != null ? race.IsFlood : soloFlood;
+        /// <summary>Ikki o'yinchi zanjir bilan bog'langan.</summary>
+        public bool IsChain => race != null && race.IsChain;
+        public ChainRun Chain { get; private set; }
+        /// <summary>Zanjirdagi sherik cho'kkani uchun yutqazildi.</summary>
+        public bool PartnerDrowned { get; private set; }
+        /// <summary>Natija shaxsiy rekord va reytingga yoziladimi.</summary>
+        bool Ranked => !Assisted && !IsFlood && !IsChain;
+        public FloodRun Flood => flood;
+        /// <summary>O'yinchi cho'kdi: bu poygada endi qatnashmaydi.</summary>
+        public bool Drowned { get; private set; }
+        /// <summary>Flood poygasida boshqa o'yinchi birinchi bo'lib marraga yetdi.</summary>
+        public bool Beaten { get; private set; }
+        /// <summary>Mag'lubiyat: o'yinchi endi yurmaydi.</summary>
+        public bool Out => Drowned || Beaten;
 
         /// <summary>Yashirin kod ishlatilgan: bu o'yin natijasi rekord va reytingga yozilmaydi.</summary>
         public bool Assisted { get; private set; }
@@ -42,6 +68,7 @@ namespace OnlyUp
 
         public event System.Action<bool> PauseChanged;
         public event System.Action ReachedFinish;
+        public event System.Action Lost;
         /// <summary>Xona egasi yangi poyga ochdi va o'yinchi boshlanishga qaytdi.</summary>
         public event System.Action RaceReset;
 
@@ -69,7 +96,9 @@ namespace OnlyUp
                 orbit.LockCursor(true);
             }
 
-            var saved = !Multiplayer && ContinueRequested && SaveSystem.HasSaveFor(MapName)
+            soloFlood = !Multiplayer && FloodRequested;
+            FloodRequested = false;
+            var saved = !Multiplayer && !soloFlood && ContinueRequested && SaveSystem.HasSaveFor(MapName)
                 ? SaveSystem.Read()
                 : null;
             ContinueRequested = false;
@@ -81,7 +110,20 @@ namespace OnlyUp
                 Finished = saved.finished;
                 Place(saved.position, saved.yaw);
             }
+            // Oldingi reytingdagi marra vaqti yangi jadvalga o'tadi.
+            int legacy = PlayerPrefs.GetInt(Leaderboard.LegacyTimeKey, 0);
+            if (legacy > 0 && finish != null) Leaderboard.Record(SummitHeight, legacy / 1000f);
             if (Multiplayer) JoinRoom(Net.NetRoom.Current);
+            if (soloFlood || Multiplayer)
+            {
+                flood = gameObject.AddComponent<FloodRun>();
+                flood.Configure(this);
+            }
+            if (Multiplayer)
+            {
+                Chain = gameObject.AddComponent<ChainRun>();
+                Chain.Configure(this);
+            }
             gameObject.AddComponent<CheatCode>();
             GameSettings.Apply();
         }
@@ -110,19 +152,30 @@ namespace OnlyUp
                 SetPaused(!Paused);
                 return;
             }
-            KeepPointerLocked();
+            if (!Out) KeepPointerLocked();
             if (Paused && !Multiplayer) return;
             if (race != null)
             {
                 FollowRace();
                 if (WaitingForStart) return;
+                if (race.IsFlood && race.HasWinner && race.Winner != race.LocalId && !Out && !Finished)
+                    Lose(false);
+                if (race.IsFlood && race.IsChain && !Out && !Finished && Chain != null &&
+                    Chain.Partner != null && Chain.Partner.Pose.Drowned)
+                {
+                    PartnerDrowned = true;
+                    Lose(false);
+                }
             }
+            if (Out) return;
 
             // Poygada vaqt hammada bir xil bo'lishi uchun xona soatidan olinadi.
             if (!Finished)
                 PlayTime = race != null ? (float)(race.Time - race.RaceStart) : PlayTime + Time.deltaTime;
-            if (!Assisted) SaveSystem.SubmitHeight(Height);
+            // Flood va zanjir natijasi oddiy rekordlarga qo'shilmaydi.
+            if (Ranked) SaveSystem.SubmitHeight(Height);
             CheckFinish();
+            TrackBoard();
 
             saveTimer += Time.deltaTime;
             if (IsSafeToSave())
@@ -131,6 +184,19 @@ namespace OnlyUp
                 dirty = true;
             }
             if (dirty && saveTimer >= autoSaveInterval) Save();
+        }
+
+        /// <summary>
+        /// Reyting uchun: yerda turib yetilgan eng baland nuqta va unga ketgan vaqt. Havodagi balandlik
+        /// (sakrash, batut, ajdarho) hisoblanmaydi. Marra balandligi faqat marraga yetganda yoziladi.
+        /// </summary>
+        void TrackBoard()
+        {
+            if (!Finished && Ranked && motor.IsGrounded)
+                Leaderboard.Record(Mathf.Min(Height, SummitHeight - 0.1f), PlayTime);
+            if ((boardTimer += Time.unscaledDeltaTime) < BoardInterval) return;
+            boardTimer = 0f;
+            Leaderboard.Flush();
         }
 
         void FollowRace()
@@ -142,6 +208,7 @@ namespace OnlyUp
                 PlayTime = 0f;
                 Finished = false;
                 Assisted = false;
+                Revive();
                 Place(roomSpawn, spawnYaw);
                 if (orbit != null) orbit.LockCursor(false);
                 hadPointerLock = false;
@@ -185,7 +252,8 @@ namespace OnlyUp
         public void Save()
         {
             // Xonadagi natija yolg'iz o'yindagi saqlovning ustiga yozilmaydi.
-            if (Multiplayer || lastSafe == null) return;
+            // Flood o'yini saqlanmaydi va oddiy o'yin saqlovini buzmaydi.
+            if (Multiplayer || soloFlood || lastSafe == null) return;
             lastSafe.map = MapName;
             lastSafe.time = PlayTime;
             lastSafe.finished = Finished;
@@ -202,15 +270,40 @@ namespace OnlyUp
                 hit.collider != finish)
                 return;
             Finished = true;
-            if (!Assisted)
+            if (Ranked)
             {
                 SaveSystem.SubmitFinishTime(PlayTime);
-                Leaderboard.Record(PlayTime);
+                Leaderboard.Record(SummitHeight, PlayTime);
             }
             lastSafe = new SaveData { position = motor.transform.position, yaw = motor.transform.eulerAngles.y };
             Save();
             Leaderboard.Flush();
             ReachedFinish?.Invoke();
+        }
+
+        /// <summary>Suv o'yinchiga yetdi.</summary>
+        public void Drown()
+        {
+            if (IsFlood && !Out && !Finished) Lose(true);
+        }
+
+        void Lose(bool drowned)
+        {
+            if (drowned) Drowned = true;
+            else Beaten = true;
+            input.Frozen = true;
+            motor.enabled = false;
+            if (orbit != null) orbit.LockCursor(false);
+            hadPointerLock = false;
+            Lost?.Invoke();
+        }
+
+        void Revive()
+        {
+            if (!Out) return;
+            Drowned = Beaten = PartnerDrowned = false;
+            motor.enabled = true;
+            input.Frozen = false;
         }
 
         public void SetPaused(bool paused)
@@ -219,7 +312,7 @@ namespace OnlyUp
             Paused = paused;
             Time.timeScale = paused && !Multiplayer ? 0f : 1f;
             input.enabled = !paused;
-            if (orbit != null) orbit.LockCursor(!paused && !InLobby);
+            if (orbit != null) orbit.LockCursor(!paused && !InLobby && !Out);
             if (paused)
             {
                 Save();
@@ -233,12 +326,23 @@ namespace OnlyUp
         {
             if (Multiplayer)
             {
+                // Cho'kkan yoki yutqazgan o'yinchi yangi poygani kutadi.
+                if (Out)
+                {
+                    SetPaused(false);
+                    return;
+                }
                 // Poyga vaqti davom etadi, o'yinchi faqat boshlanish joyiga qaytadi.
                 Place(roomSpawn, spawnYaw);
                 SetPaused(false);
                 return;
             }
-            SaveSystem.Delete();
+            if (!soloFlood) SaveSystem.Delete();
+            else
+            {
+                Revive();
+                flood.ResetLocal();
+            }
             lastSafe = null;
             dirty = false;
             PlayTime = 0f;
@@ -255,7 +359,7 @@ namespace OnlyUp
         public void JumpToHeight(float meters)
         {
             var route = FindAnyObjectByType<CourseRoute>();
-            if (route == null || WaitingForStart) return;
+            if (route == null || WaitingForStart || Out) return;
             var steps = route.steps;
             int best = -1;
             float bestGap = float.MaxValue;

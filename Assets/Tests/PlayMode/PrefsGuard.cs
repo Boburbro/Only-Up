@@ -18,7 +18,7 @@ namespace OnlyUp.Tests
             PlayerProfile.CharacterKey, GameSettings.InvertKey,
             GameSettings.RenderScaleKey, GameSettings.ShadowsKey, GameSettings.EffectsKey,
             GameSettings.FpsLimitKey, GameSettings.ShowFpsKey,
-            Leaderboard.TimeKey, Leaderboard.DirtyKey
+            Leaderboard.TimeKey, Leaderboard.DirtyKey, Leaderboard.HeightKey, Leaderboard.LegacyTimeKey, Leaderboard.GoogleKey
         };
         static readonly string[] Fractions =
         {

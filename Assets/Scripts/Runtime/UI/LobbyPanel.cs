@@ -19,7 +19,7 @@ namespace OnlyUp.UI
         GameSession session;
         GameObject window;
         Text title, list, hint, countdown;
-        Button action;
+        Button action, mode, chain;
         float goLeft;
         bool counting;
 
@@ -28,6 +28,8 @@ namespace OnlyUp.UI
         public string HintText => hint.text;
         public string CountdownText => countdown.enabled ? countdown.text : "";
         public Button ActionButton => action;
+        public Button ModeButton => mode;
+        public Button ChainButton => chain;
 
         public void Configure(MultiplayerGame newGame, GameSession newSession)
         {
@@ -49,8 +51,11 @@ namespace OnlyUp.UI
             hint = UiKit.Label(panel, "", new Vector2(0f, -165f), new Vector2(700f, 80f), 28, UiKit.Muted);
             action = UiKit.Button(panel, "LobbyAction", "", new Vector2(0f, -255f), new Vector2(560f, 90f),
                 Press, UiKit.Accent, 40);
-            UiKit.Button(panel, "LobbyMenu", "Menu / Settings", new Vector2(0f, -345f), new Vector2(560f, 64f),
-                () => session.SetPaused(true), null, 28);
+            var small = new Vector2(224f, 64f);
+            UiKit.Button(panel, "LobbyMenu", "Menu", new Vector2(-236f, -345f), small,
+                () => session.SetPaused(true), null, 24);
+            mode = UiKit.Button(panel, "LobbyMode", "", new Vector2(0f, -345f), small, ToggleMode, null, 24);
+            chain = UiKit.Button(panel, "LobbyChain", "", new Vector2(236f, -345f), small, ToggleChain, null, 24);
 
             countdown = UiKit.Label(canvas, "", new Vector2(0f, 180f), new Vector2(900f, 220f), 170, UiKit.Accent);
             countdown.fontStyle = FontStyle.Bold;
@@ -67,6 +72,18 @@ namespace OnlyUp.UI
             if (room.IsHost) room.StartRace();
             else if (room.Players.TryGetValue(room.LocalId, out var me)) room.SetReady(!me.IsReady);
             // Tanlangan tugma qolsa, Space uni qayta "bosib" yuboradi.
+            EventSystem.current?.SetSelectedGameObject(null);
+        }
+
+        void ToggleMode()
+        {
+            game.Room.SetFlood(!game.Room.IsFlood);
+            EventSystem.current?.SetSelectedGameObject(null);
+        }
+
+        void ToggleChain()
+        {
+            game.Room.SetChain(!game.Room.IsChain);
             EventSystem.current?.SetSelectedGameObject(null);
         }
 
@@ -87,6 +104,10 @@ namespace OnlyUp.UI
             if (!window.activeSelf) return;
 
             title.text = $"Room code: {room.Code}";
+            UiKit.SetText(mode, room.IsFlood ? "Mode: Flood" : "Mode: Classic");
+            mode.interactable = room.IsHost;
+            UiKit.SetText(chain, room.IsChain ? "Chain: on" : "Chain: off");
+            chain.interactable = room.IsHost;
             list.text = string.Join("\n", room.Players.OrderBy(p => p.Key).Select(pair =>
             {
                 string mine = pair.Key == room.LocalId ? " (you)" : "";
@@ -101,6 +122,8 @@ namespace OnlyUp.UI
                 action.interactable = room.CanStartRace;
                 hint.text = room.Players.Count < NetRoom.MinRacers
                     ? "Send the room code to your friends"
+                    : room.IsChain && room.Players.Count != NetRoom.ChainPlayers
+                    ? "A chain race needs exactly 2 players"
                     : room.CanStartRace
                         ? "Everyone is ready!"
                         : $"Waiting for players to get ready ({room.ReadyCount}/{room.Players.Count - 1})";

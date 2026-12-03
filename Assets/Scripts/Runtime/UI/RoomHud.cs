@@ -85,14 +85,16 @@ namespace OnlyUp.UI
                 float height = mine ? session.Height : pose.Height;
                 float finish = mine ? (session.Finished ? session.PlayTime : 0f)
                     : pose.Round == room.Round ? pose.FinishTime : 0f;
-                return (name: pair.Value.Name + (mine ? " (you)" : ""), height, finish);
+                bool drowned = mine ? session.Out : pose.Round == room.Round && pose.Drowned;
+                return (name: pair.Value.Name + (mine ? " (you)" : ""), height, finish, drowned);
             });
             return string.Join("\n", rows
                 .OrderBy(r => r.finish > 0f ? r.finish : float.MaxValue)
+                .ThenBy(r => r.drowned)
                 .ThenByDescending(r => r.height)
                 .Select((r, i) => $"{i + 1}. {r.name}  " + (r.finish > 0f
                     ? $"finished {SaveSystem.FormatTime(r.finish)}"
-                    : SaveSystem.FormatHeight(r.height))));
+                    : SaveSystem.FormatHeight(r.height) + (r.drowned ? "  out" : ""))));
         }
 
         void UpdateTags()

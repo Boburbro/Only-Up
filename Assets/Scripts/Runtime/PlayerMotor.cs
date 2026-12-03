@@ -47,6 +47,7 @@ namespace OnlyUp
         bool jumping;
         bool bouncing;
         float knockTimer;
+        Vector3 pull;
 
         // Yer
         Collider ground;
@@ -80,6 +81,23 @@ namespace OnlyUp
         public Transform Body => transform;
         public Vector3 Velocity => horizontalVelocity + Vector3.up * verticalVelocity;
         public float JumpHeight => jumpHeight;
+        /// <summary>Batutdan uchib ketyapti.</summary>
+        public bool IsBouncing => bouncing;
+
+        /// <summary>
+        /// Zanjir tortishi: shu kadrda berilgan masofaga suriladi, sherikdan uzoqlashayotgan tezlik so'nadi.
+        /// </summary>
+        public void Tether(Vector3 offset, Vector3 toward, float share)
+        {
+            if (State != MotorState.Grounded && State != MotorState.Airborne) return;
+            pull = offset;
+            float away = -Vector3.Dot(Velocity, toward);
+            if (away <= 0f) return;
+            horizontalVelocity += new Vector3(toward.x, 0f, toward.z) * (away * share);
+            // Osilib qolgan o'yinchining yiqilish tezligi to'planib ketmaydi.
+            if (toward.y > 0f && verticalVelocity < 0f && share >= 0.5f)
+                verticalVelocity = Mathf.MoveTowards(verticalVelocity, 0f, away * toward.y + 1f);
+        }
 
         void Awake()
         {
@@ -91,6 +109,8 @@ namespace OnlyUp
         {
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+            Vector3 tug = pull;
+            pull = Vector3.zero;
 
             regrabTimer -= dt;
             knockTimer -= dt;
@@ -122,7 +142,7 @@ namespace OnlyUp
 
             Vector3 motion = Velocity;
             if (!IsGrounded) motion += carrierVelocity;
-            CollisionFlags flags = controller.Move(motion * dt);
+            CollisionFlags flags = controller.Move(motion * dt + tug);
 
             // Shiftga bosh urilsa, ko'tarilish to'xtaydi.
             if ((flags & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
@@ -430,6 +450,7 @@ namespace OnlyUp
             verticalVelocity = 0f;
             coyoteTimer = bufferTimer = 0f;
             knockTimer = 0f;
+            pull = Vector3.zero;
         }
     }
 }

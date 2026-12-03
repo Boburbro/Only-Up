@@ -10,7 +10,14 @@ namespace OnlyUp.UI
     public class GameHud : MonoBehaviour
     {
         GameSession session;
-        Text heightLabel, timeLabel, nameLabel, finishLabel, hintLabel;
+        Text heightLabel, timeLabel, nameLabel, finishLabel, hintLabel, waterLabel, loseTitle, loseLabel;
+        GameObject lose;
+        Image underwater;
+        Button retryButton, watchButton, menuButton;
+        bool loseOpen;
+        float loseTimer;
+        Net.RemoteAvatar watched;
+        bool watching;
         DragonStrike[] strikes;
         DragonRide ride;
         GameObject pauseMenu, settings, victory;
@@ -27,6 +34,10 @@ namespace OnlyUp.UI
         public bool VictoryVisible => victory.activeSelf;
         public string VictoryText => finishLabel.text;
         public string HintText => hintLabel.text;
+        public string WaterText => waterLabel.text;
+        public bool LoseVisible => lose.activeSelf;
+        public string LoseTitle => loseTitle.text;
+        public string LoseText => loseLabel.text;
 
         void Awake()
         {
@@ -35,6 +46,7 @@ namespace OnlyUp.UI
             session.PauseChanged += OnPauseChanged;
             session.ReachedFinish += OnFinish;
             session.RaceReset += OnRaceReset;
+            session.Lost += OnLost;
         }
 
         void OnDestroy()
@@ -43,6 +55,7 @@ namespace OnlyUp.UI
             session.PauseChanged -= OnPauseChanged;
             session.ReachedFinish -= OnFinish;
             session.RaceReset -= OnRaceReset;
+            session.Lost -= OnLost;
         }
 
         void Start()
@@ -55,7 +68,7 @@ namespace OnlyUp.UI
         /// <summary>Ajdarho haqida ogohlantirish yoki ko'rsatma.</summary>
         string DragonHint()
         {
-            if (session.Paused || session.Motor == null) return "";
+            if (session.Paused || session.Motor == null || session.Out) return "";
             Vector3 player = session.Motor.transform.position;
             foreach (var strike in strikes)
                 if (strike.TimeToStrike < 3.5f && Near(player, strike.target.bounds.center, 14f))
@@ -75,13 +88,117 @@ namespace OnlyUp.UI
         {
             if (raceButton != null) raceButton.interactable = !session.InLobby;
             // Sozlamalar va g'alaba oynasi keng: banner ularni to'sib qo'ymasin.
-            AdBanners.Set(settings.activeSelf || victory.activeSelf ? AdBanners.Mode.Hidden
+            AdBanners.Set(settings.activeSelf || victory.activeSelf || lose.activeSelf ? AdBanners.Mode.Hidden
                 : session.Paused ? AdBanners.Mode.Clickable : AdBanners.Mode.Visible);
             heightLabel.text = SaveSystem.FormatHeight(session.Height);
             timeLabel.text = SaveSystem.FormatTime(session.PlayTime);
             hintLabel.text = DragonHint();
             // Qo'nish ko'rinib olishi uchun g'alaba ekrani biroz kechroq chiqadi.
             if (victoryPending && (finishTimer -= Time.deltaTime) <= 0f) ShowVictory();
+            ShowWater();
+            ShowLoss();
+        }
+
+        void ShowWater()
+        {
+            var flood = session.Flood;
+            if (flood == null || !session.IsFlood)
+            {
+                waterLabel.text = "";
+                underwater.enabled = false;
+                return;
+            }
+            double clock = flood.Clock;
+            float frozen = flood.State.FreezeLeft(clock);
+            float wait = flood.State.DelayLeft(clock);
+            string water = frozen > 0f ? $"ICE! Water frozen {Mathf.CeilToInt(frozen)} s"
+                : wait > 0f ? $"Water rises in {Mathf.CeilToInt(wait)} s"
+                : "Water is rising";
+            waterLabel.text = $"{water}\n{SaveSystem.FormatHeight(Mathf.Max(0f, flood.Gap))} below you";
+            waterLabel.color = frozen > 0f ? new Color(0.6f, 0.95f, 1f)
+                : flood.Gap < 5f ? new Color(1f, 0.45f, 0.35f) : Color.white;
+            var camera = Camera.main;
+            underwater.enabled = camera != null && camera.transform.position.y < flood.WaterLevel;
+        }
+
+        // ---------- Mag'lubiyat ----------
+
+        void OnLost()
+        {
+            victoryPending = false;
+            watching = false;
+            loseOpen = true;
+            // Nima bo'lgani ko'rinib olishi uchun oyna biroz kechroq chiqadi.
+            loseTimer = 0.8f;
+        }
+
+        void ShowLoss()
+        {
+            if (!session.Out)
+            {
+                loseOpen = watching = false;
+                lose.SetActive(false);
+                return;
+            }
+            loseTimer -= Time.unscaledDeltaTime;
+            lose.SetActive(loseOpen && loseTimer <= 0f && !session.Paused);
+            if (watching) Follow();
+            if (!lose.activeSelf) return;
+
+            var room = session.Multiplayer ? Net.NetRoom.Current : null;
+            var game = GetComponent<Net.MultiplayerGame>();
+            bool others = game != null && game.Leader() != null;
+            string winner = room != null && room.HasWinner && room.Players.TryGetValue(room.Winner, out var info)
+                ? info.Name
+                : null;
+            loseTitle.text = session.Drowned ? "YOU DROWNED" : "YOU LOSE";
+            string reason = session.PartnerDrowned ? "Your chain partner drowned.\n"
+                : winner != null ? $"{winner} reached the top first!\n"
+                : room != null && !others ? "Everyone drowned.\n"
+                : "";
+            loseLabel.text = reason +
+                             $"Height: {SaveSystem.FormatHeight(session.Height)}\n" +
+                             $"Time: {SaveSystem.FormatTime(session.PlayTime)}\n" +
+                             $"Ice crystals taken: {session.Flood.State.TakenCount}/{session.Flood.Crystals.Count}";
+            if (room != null && !room.IsHost) loseLabel.text += "\nThe host can start a new race.";
+            retryButton.gameObject.SetActive(room == null || room.IsHost);
+            watchButton.gameObject.SetActive(others);
+            // Tomosha tugmasi bo'lmasa, bo'sh joy qolmaydi.
+            ((RectTransform)menuButton.transform).anchoredPosition = new Vector2(0f, others ? -305f : -200f);
+        }
+
+        void Retry()
+        {
+            if (session.Multiplayer) Net.NetRoom.Current?.NewRace();
+            else session.Restart();
+        }
+
+        void Watch()
+        {
+            loseOpen = false;
+            watching = true;
+            watched = null;
+            lose.SetActive(false);
+            Orbit()?.LockCursor(true);
+        }
+
+        static ThirdPersonCamera Orbit() => Camera.main != null ? Camera.main.GetComponent<ThirdPersonCamera>() : null;
+
+        /// <summary>Kamera hali yurgan eng balanddagi o'yinchini kuzatadi.</summary>
+        void Follow()
+        {
+            var game = GetComponent<Net.MultiplayerGame>();
+            if (watched != null && !watched.Pose.Drowned) return;
+            watched = game != null ? game.Leader() : null;
+            var orbit = Orbit();
+            if (orbit == null) return;
+            var input = session.Motor.GetComponent<PlayerInputReader>();
+            orbit.Bind(watched != null ? watched.transform : session.Motor.transform, input);
+            if (watched != null) return;
+            // Kuzatadigan hech kim qolmadi: oyna qaytadi.
+            watching = false;
+            loseOpen = true;
+            orbit.LockCursor(false);
         }
 
         void Build()
@@ -99,6 +216,12 @@ namespace OnlyUp.UI
             // SafeHud butun xavfsiz sohani egallaydi, hisoblagich uning tepa o'rtasida turadi.
             FpsMeter.Create(safe);
 
+            underwater = UiKit.Stretch(canvas, "Underwater", new Color(0.05f, 0.35f, 0.5f, 0.55f))
+                .GetComponent<Image>();
+            underwater.raycastTarget = false;
+            underwater.enabled = false;
+            underwater.transform.SetAsFirstSibling();
+
             heightLabel = Corner(safe, new Vector2(0f, 1f), new Vector2(70f, -50f), TextAnchor.UpperLeft, 56);
             timeLabel = Corner(safe, new Vector2(1f, 1f), new Vector2(-70f, -50f), TextAnchor.UpperRight, 56);
             // Telefonda pastki chap burchakni joystik egallaydi, shuning uchun nik balandlik ostiga o'tadi.
@@ -108,6 +231,16 @@ namespace OnlyUp.UI
 
             hintLabel = Corner(safe, new Vector2(0.5f, 1f), new Vector2(0f, -150f), TextAnchor.UpperCenter, 38);
             hintLabel.rectTransform.sizeDelta = new Vector2(1200f, 80f);
+
+            waterLabel = Corner(safe, new Vector2(1f, 0f), new Vector2(-70f, 40f), TextAnchor.LowerRight, 34);
+            waterLabel.rectTransform.sizeDelta = new Vector2(700f, 100f);
+            if (TouchControls.Needed)
+            {
+                var rect = waterLabel.rectTransform;
+                rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1f, 1f);
+                rect.anchoredPosition = new Vector2(-70f, -210f);
+                waterLabel.alignment = TextAnchor.UpperRight;
+            }
 
             var shade = UiKit.Stretch(canvas, "PauseMenu", new Color(0f, 0f, 0f, 0.55f));
             pauseMenu = shade.gameObject;
@@ -126,6 +259,7 @@ namespace OnlyUp.UI
             pauseMenu.SetActive(false);
 
             BuildVictory(canvas);
+            BuildLose(canvas);
 
             settings = SettingsPanel.Create(canvas, () =>
             {
@@ -159,6 +293,25 @@ namespace OnlyUp.UI
                 () => session.SetPaused(false));
             UiKit.Button(panel, "VictoryMenu", "Main menu", new Vector2(0f, -305f), size, ToMenu);
             victory.SetActive(false);
+        }
+
+        void BuildLose(Transform canvas)
+        {
+            var shade = UiKit.Stretch(canvas, "Lose", new Color(0.02f, 0.1f, 0.18f, 0.6f));
+            lose = shade.gameObject;
+            var panel = UiKit.Box(shade, "Window", new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(860f, 760f), UiKit.Panel);
+            loseTitle = UiKit.Label(panel, "", new Vector2(0f, 290f), new Vector2(800f, 100f), 72,
+                new Color(0.55f, 0.85f, 1f));
+            loseTitle.fontStyle = FontStyle.Bold;
+            loseLabel = UiKit.Label(panel, "", new Vector2(0f, 100f), new Vector2(780f, 260f), 36);
+            loseLabel.lineSpacing = 1.2f;
+            var size = new Vector2(560f, 86f);
+            retryButton = UiKit.Button(panel, "Retry", session.Multiplayer ? NewRaceText : "Try again",
+                new Vector2(0f, -95f), size, Retry, UiKit.Accent);
+            watchButton = UiKit.Button(panel, "Watch", "Watch others", new Vector2(0f, -200f), size, Watch);
+            menuButton = UiKit.Button(panel, "LoseMenu", "Main menu", new Vector2(0f, -305f), size, ToMenu);
+            lose.SetActive(false);
         }
 
         void ShowVictory()
@@ -199,7 +352,7 @@ namespace OnlyUp.UI
                 $"{PlayerProfile.Nickname}\n" +
                 $"Height: {SaveSystem.FormatHeight(session.Height)}\n" +
                 $"Time: {SaveSystem.FormatTime(session.PlayTime)}\n" +
-                $"Best time: {SaveSystem.FormatTime(SaveSystem.BestTime)}";
+                (session.IsFlood ? "Mode: Flood" : $"Best time: {SaveSystem.FormatTime(SaveSystem.BestTime)}");
             victoryPending = true;
             finishTimer = 1.2f;
         }

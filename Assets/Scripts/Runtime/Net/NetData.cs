@@ -27,6 +27,8 @@ namespace OnlyUp.Net
         public float FinishTime;
         /// <summary>Bu holat qaysi poygaga tegishli: eski poyganing marra vaqti yangisiga o'tmaydi.</summary>
         public byte Round;
+        /// <summary>Flood poygasida suvga cho'kkan.</summary>
+        public bool Drowned;
 
         public void Write(ref FastBufferWriter writer)
         {
@@ -39,6 +41,7 @@ namespace OnlyUp.Net
             writer.WriteValueSafe(Height);
             writer.WriteValueSafe(FinishTime);
             writer.WriteValueSafe(Round);
+            writer.WriteValueSafe(Drowned);
         }
 
         public static PlayerPose Read(ref FastBufferReader reader)
@@ -54,6 +57,7 @@ namespace OnlyUp.Net
             reader.ReadValueSafe(out pose.Height);
             reader.ReadValueSafe(out pose.FinishTime);
             reader.ReadValueSafe(out pose.Round);
+            reader.ReadValueSafe(out pose.Drowned);
             return pose;
         }
 

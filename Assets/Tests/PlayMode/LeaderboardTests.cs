@@ -65,38 +65,54 @@ namespace OnlyUp.Tests
         IEnumerable<Leaderboard.Request> Writes => sent.Where(r => r.Method == "PATCH");
 
         [UnityTest]
-        public IEnumerator Marra_vaqtida_anonim_kiradi_va_yozadi()
+        public IEnumerator Natijada_anonim_kiradi_va_yozadi()
         {
-            Leaderboard.Record(0f);
-            Leaderboard.Record(12f);
+            Leaderboard.Record(9f, 100f);
+            Leaderboard.Record(300f, 12f);
             Leaderboard.Flush();
             yield return Frames();
-            Assert.IsEmpty(sent, "Imkonsiz tez vaqt yuborilmaydi va hisob ochilmaydi");
+            Assert.IsEmpty(sent, "Past yoki imkonsiz tez natija yuborilmaydi va hisob ochilmaydi");
 
-            Leaderboard.Record(600.25f);
+            Leaderboard.Record(200f, 120f);
             Leaderboard.Flush();
             Leaderboard.Flush();
             yield return Frames();
             Assert.AreEqual(2, sent.Count, "Bitta kirish va bitta yozish");
             StringAssert.Contains("accounts:signUp", sent[0].Url);
             var write = sent[1];
-            StringAssert.Contains("/times_world3/me123?", write.Url);
+            StringAssert.Contains("/runs_world3/me123?", write.Url);
             Assert.AreEqual("T1", write.Token);
             StringAssert.Contains("\"stringValue\":\"Sinovchi\"", write.Body);
-            StringAssert.Contains("\"timeMs\":{\"integerValue\":\"600250\"}", write.Body);
+            StringAssert.Contains("\"heightDm\":{\"integerValue\":\"2000\"}", write.Body);
+            StringAssert.Contains("\"timeMs\":{\"integerValue\":\"120000\"}", write.Body);
+            StringAssert.Contains("\"score\":{\"integerValue\":\"200099879999\"}", write.Body);
             Assert.IsFalse(Dirty);
 
-            // Sekinroq vaqt hech narsa yubormaydi.
-            Leaderboard.Record(700f);
+            // Pastroq natija tezroq bo'lsa ham, shu balandlikka sekinroq yetilsa ham hech narsa yubormaydi.
+            Leaderboard.Record(150f, 40f);
+            Leaderboard.Record(200f, 150f);
             Leaderboard.Flush();
             yield return Frames();
             Assert.AreEqual(2, sent.Count);
 
-            Leaderboard.Record(512.5f);
+            Leaderboard.Record(300f, 240f);
             Leaderboard.Flush();
             yield return Frames();
             Assert.AreEqual(3, sent.Count, "Token hali yaroqli, qayta kirilmaydi");
-            StringAssert.Contains("\"timeMs\":{\"integerValue\":\"512500\"}", sent[2].Body);
+            Leaderboard.Record(300f, 180f);
+            Leaderboard.Flush();
+            yield return Frames();
+            StringAssert.Contains("\"timeMs\":{\"integerValue\":\"180000\"}", sent[3].Body);
+        }
+
+        [Test]
+        public void Saralash_avval_balandlik_keyin_vaqt()
+        {
+            long first = Leaderboard.Score(3000, 180000), second = Leaderboard.Score(3000, 240000),
+                third = Leaderboard.Score(2000, 120000);
+            Assert.Greater(first, second);
+            Assert.Greater(second, third);
+            Assert.Greater(Leaderboard.Score(2001, 86400000), Leaderboard.Score(2000, 40000));
         }
 
         [UnityTest]
@@ -104,7 +120,7 @@ namespace OnlyUp.Tests
         {
             LogAssert.ignoreFailingMessages = true;
             writeStatus = 0;
-            Leaderboard.Record(900f);
+            Leaderboard.Record(100f, 900f);
             Leaderboard.Flush();
             yield return Frames();
             Assert.IsTrue(Dirty);
@@ -118,7 +134,7 @@ namespace OnlyUp.Tests
             // O'yin qayta ochilganda eski hisob yangilanadi, yangisi ochilmaydi.
             Leaderboard.Reset();
             sent.Clear();
-            Leaderboard.Record(800f);
+            Leaderboard.Record(100f, 800f);
             Leaderboard.Flush();
             yield return Frames();
             StringAssert.Contains("securetoken", sent[0].Url);
@@ -127,7 +143,7 @@ namespace OnlyUp.Tests
 
             // Qoidalar rad etsa, cheksiz qayta urinilmaydi.
             writeStatus = 403;
-            Leaderboard.Record(700f);
+            Leaderboard.Record(100f, 700f);
             Leaderboard.Flush();
             yield return Frames();
             Assert.IsFalse(Dirty);
@@ -136,14 +152,15 @@ namespace OnlyUp.Tests
         [Test]
         public void Javobni_oqish_va_begona_niklar()
         {
-            string Row(string id, string name, int ms) =>
-                "{\"document\":{\"name\":\"projects/p/databases/(default)/documents/times_world3/" + id +
-                "\",\"fields\":{\"name\":{\"stringValue\":\"" + name + "\"},\"timeMs\":{\"integerValue\":\"" +
-                ms + "\"}}},\"readTime\":\"x\"}";
-            var list = Leaderboard.Parse("[" + Row("a", "Ali", 90500) + "," + Row("me123", "<b>x</b>", 120000) +
-                                         "]", "me123");
+            string Row(string id, string name, int dm, int ms) =>
+                "{\"document\":{\"name\":\"projects/p/databases/(default)/documents/runs_world3/" + id +
+                "\",\"fields\":{\"name\":{\"stringValue\":\"" + name + "\"},\"heightDm\":{\"integerValue\":\"" +
+                dm + "\"},\"timeMs\":{\"integerValue\":\"" + ms + "\"}}},\"readTime\":\"x\"}";
+            var list = Leaderboard.Parse("[" + Row("a", "Ali", 3000, 90500) + "," +
+                                         Row("me123", "<b>x</b>", 2000, 120000) + "]", "me123");
             Assert.AreEqual(2, list.Count);
             Assert.AreEqual("Ali", list[0].Name);
+            Assert.AreEqual(3000, list[0].HeightDm);
             Assert.AreEqual(90500, list[0].TimeMs);
             Assert.IsFalse(list[0].Mine);
             Assert.AreEqual("Guest", list[1].Name);
@@ -167,25 +184,25 @@ namespace OnlyUp.Tests
             Assert.IsTrue(menu.Board.Root.activeSelf);
             Assert.AreEqual("Loading...", menu.Board.Status);
             yield return Frames();
-            StringAssert.Contains("Nobody has reached the top", menu.Board.Status);
+            StringAssert.Contains("No results yet", menu.Board.Status);
             Assert.IsFalse(sent.Any(r => r.Url.Contains("signUp")), "Ko'rish uchun hisob ochilmaydi");
 
-            queryReply = "[{\"document\":{\"name\":\"d/times_world3/a\",\"fields\":{\"name\":{\"stringValue\":" +
-                         "\"Ali\"},\"timeMs\":{\"integerValue\":" +
+            queryReply = "[{\"document\":{\"name\":\"d/runs_world3/a\",\"fields\":{\"name\":{\"stringValue\":" +
+                         "\"Ali\"},\"heightDm\":{\"integerValue\":\"3002\"},\"timeMs\":{\"integerValue\":" +
                          "\"754300\"}}}}]";
             GameObject.Find("CloseLeaderboard").GetComponent<Button>().onClick.Invoke();
             Assert.IsFalse(menu.Board.Root.activeSelf);
             GameObject.Find("OpenLeaderboard").GetComponent<Button>().onClick.Invoke();
             yield return Frames();
             Assert.AreEqual("1. Ali", menu.Board.Names);
-            Assert.AreEqual("12:34.3", menu.Board.Results);
+            Assert.AreEqual("300.2 m   12:34.3", menu.Board.Results);
 
             SceneManager.SetActiveScene(SceneManager.CreateScene("BoardEmpty" + Time.frameCount));
             yield return SceneManager.UnloadSceneAsync(scene);
         }
 
         [UnityTest]
-        public IEnumerator Faqat_halol_marra_vaqti_yuboriladi()
+        public IEnumerator Faqat_halol_natija_yuboriladi()
         {
             InputSystem.AddDevice<Keyboard>();
             InputSystem.AddDevice<Mouse>();
@@ -216,7 +233,7 @@ namespace OnlyUp.Tests
             SetPlayTime(session, 500f);
             yield return StandOnTop();
             Assert.IsTrue(session.Finished);
-            Assert.AreEqual(0, PlayerPrefs.GetInt(Leaderboard.TimeKey), "Cheat vaqti reytingga tushdi");
+            Assert.AreEqual(0, PlayerPrefs.GetInt(Leaderboard.HeightKey), "Cheat natijasi reytingga tushdi");
             Assert.AreEqual(0f, SaveSystem.BestTime);
             Assert.IsEmpty(sent);
 
@@ -227,7 +244,23 @@ namespace OnlyUp.Tests
             yield return StandOnTop();
             Assert.IsTrue(session.Finished);
             Assert.AreEqual(session.PlayTime * 1000f, PlayerPrefs.GetInt(Leaderboard.TimeKey), 1f);
-            Assert.AreEqual(1, Writes.Count(), "Marrada vaqt darhol yuboriladi");
+            Assert.AreEqual(Mathf.RoundToInt(session.SummitHeight * 10f), PlayerPrefs.GetInt(Leaderboard.HeightKey));
+            Assert.AreEqual(1, Writes.Count(), "Marrada natija darhol yuboriladi");
+
+            // Marraga chiqmagan o'yinchining ham yerda yetgan balandligi yoziladi.
+            session.Restart();
+            PlayerPrefs.DeleteKey(Leaderboard.HeightKey);
+            yield return Frames(30);
+            SetPlayTime(session, 200f);
+            var box = steps[20].bounds;
+            session.Motor.Teleport(new Vector3(box.center.x, box.max.y + 0.05f, box.center.z));
+            for (float wait = Time.realtimeSinceStartup + 1.5f; Time.realtimeSinceStartup < wait;) yield return null;
+            Assert.IsFalse(session.Finished);
+            Assert.AreEqual(session.Height * 10f, PlayerPrefs.GetInt(Leaderboard.HeightKey), 3f);
+            session.SetPaused(true);
+            yield return Frames();
+            Assert.AreEqual(2, Writes.Count(), "Pauzada natija yuboriladi");
+            session.SetPaused(false);
 
             SceneManager.SetActiveScene(before.IsValid() && before.isLoaded
                 ? before

@@ -22,7 +22,7 @@ namespace OnlyUp.Net
         public const int MinRacers = 2;
         /// <summary>"Boshlash" bosilgandan startgacha o'tadigan soniya.</summary>
         public const float Countdown = 3f;
-        const string Version = "tepaga-3";
+        const string Version = "tepaga-4";
         const string RacingReason = "The race has already started. Ask the host to open a new race.";
 
         const string HelloMessage = "hello";
@@ -30,6 +30,7 @@ namespace OnlyUp.Net
         const string PoseMessage = "pose";
         const string SnapshotMessage = "snapshot";
         const string ReadyMessage = "ready";
+        const string CrystalMessage = "crystal";
 
         readonly Dictionary<ulong, PlayerInfo> players = new Dictionary<ulong, PlayerInfo>();
         readonly Dictionary<ulong, PlayerPose> poses = new Dictionary<ulong, PlayerPose>();
@@ -67,8 +68,22 @@ namespace OnlyUp.Net
         /// <summary>Xona egasidan boshqa o'yinchilardan nechtasi tayyor.</summary>
         public int ReadyCount => players.Count(p => p.Key != NetworkManager.ServerClientId && p.Value.IsReady);
         public bool CanStartRace => IsHost && Ready && InLobby && players.Count >= MinRacers &&
-                                    ReadyCount == players.Count - 1;
+                                    ReadyCount == players.Count - 1 &&
+                                    (!IsChain || players.Count == ChainPlayers);
         public string CloseReason { get; private set; } = "";
+
+        /// <summary>Xona egasi tanlagan rejim: suv ko'tariladigan poyga.</summary>
+        public bool IsFlood { get; private set; }
+        /// <summary>Zanjir rejimi: roppa-rosa ikki o'yinchi bir-biriga bog'lanadi.</summary>
+        public bool IsChain { get; private set; }
+        public const int ChainPlayers = 2;
+        /// <summary>Suv va kristallar holati. Faqat xona egasi o'zgartiradi, qolganlar nusxasini oladi.</summary>
+        public FloodState Flood { get; } = new FloodState();
+        /// <summary>Flood poygasida marraga birinchi yetgan o'yinchi bormi (xona egasi aniqlaydi).</summary>
+        public bool HasWinner { get; private set; }
+        public ulong Winner { get; private set; }
+        /// <summary>O'yin sahnasi beradi: shu joyda turgan o'yinchi shu kristalni ola oladimi.</summary>
+        public Func<int, Vector3, bool> CrystalReach;
         public ulong LocalId => network != null ? network.LocalClientId : 0;
         public IReadOnlyDictionary<ulong, PlayerInfo> Players => players;
         /// <summary>Boshqa o'yinchilarning oxirgi kelgan holati.</summary>
@@ -194,6 +209,7 @@ namespace OnlyUp.Net
             messages.RegisterNamedMessageHandler(PoseMessage, OnPose);
             messages.RegisterNamedMessageHandler(SnapshotMessage, OnSnapshot);
             messages.RegisterNamedMessageHandler(ReadyMessage, OnReady);
+            messages.RegisterNamedMessageHandler(CrystalMessage, OnCrystal);
         }
 
         void OnConnected(ulong id)
@@ -240,11 +256,18 @@ namespace OnlyUp.Net
 
         void SendRoster()
         {
-            var writer = new FastBufferWriter(64 + players.Count * 160, Allocator.Temp);
+            var writer = new FastBufferWriter(128 + players.Count * 160, Allocator.Temp);
             using (writer)
             {
                 writer.WriteValueSafe(Round);
                 writer.WriteValueSafe(RaceStart);
+                writer.WriteValueSafe(IsFlood);
+                writer.WriteValueSafe(IsChain);
+                writer.WriteValueSafe(Flood.Taken);
+                writer.WriteValueSafe(Flood.Granted);
+                writer.WriteValueSafe(Flood.FreezeUntil);
+                writer.WriteValueSafe(HasWinner);
+                writer.WriteValueSafe(Winner);
                 writer.WriteValueSafe((byte)players.Count);
                 foreach (var pair in players)
                 {
@@ -264,6 +287,20 @@ namespace OnlyUp.Net
             reader.ReadValueSafe(out double raceStart);
             Round = round;
             RaceStart = double.IsFinite(raceStart) ? raceStart : 0.0;
+            reader.ReadValueSafe(out bool flood);
+            reader.ReadValueSafe(out bool chain);
+            reader.ReadValueSafe(out ulong taken);
+            reader.ReadValueSafe(out float granted);
+            reader.ReadValueSafe(out double freezeUntil);
+            reader.ReadValueSafe(out bool hasWinner);
+            reader.ReadValueSafe(out ulong winner);
+            IsFlood = flood;
+            IsChain = chain;
+            Flood.Taken = taken;
+            Flood.Granted = float.IsFinite(granted) ? granted : 0f;
+            Flood.FreezeUntil = double.IsFinite(freezeUntil) ? freezeUntil : 0.0;
+            HasWinner = hasWinner;
+            Winner = winner;
             reader.ReadValueSafe(out byte count);
             players.Clear();
             for (int i = 0; i < count; i++)
@@ -307,6 +344,93 @@ namespace OnlyUp.Net
             SendRoster();
         }
 
+        /// <summary>Xona egasi lobbida rejimni tanlaydi. Tayyorlik qaytadan so'raladi.</summary>
+        public void SetFlood(bool flood)
+        {
+            if (!IsHost || !Ready || !InLobby || IsFlood == flood) return;
+            IsFlood = flood;
+            ClearReady();
+            SendRoster();
+        }
+
+        public void SetChain(bool chain)
+        {
+            if (!IsHost || !Ready || !InLobby || IsChain == chain) return;
+            IsChain = chain;
+            ClearReady();
+            SendRoster();
+        }
+
+        void ClearReady()
+        {
+            foreach (var id in players.Keys.ToArray())
+            {
+                var info = players[id];
+                info.IsReady = false;
+                players[id] = info;
+            }
+        }
+
+        // ---------- Flood ----------
+
+        /// <summary>Kristalga tegildi. Kim olganini xona egasi hal qiladi.</summary>
+        public void TakeCrystal(int index)
+        {
+            if (!Ready || closed || !IsFlood || !Racing || index < 0 || index >= FloodState.MaxCrystals) return;
+            if (IsHost)
+            {
+                Grant(index);
+                return;
+            }
+            var writer = new FastBufferWriter(8, Allocator.Temp);
+            using (writer)
+            {
+                writer.WriteValueSafe(Round);
+                writer.WriteValueSafe((byte)index);
+                network.CustomMessagingManager.SendNamedMessage(CrystalMessage, NetworkManager.ServerClientId,
+                    writer, NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        void OnCrystal(ulong sender, FastBufferReader reader)
+        {
+            if (!IsHost || !IsFlood || !Racing || !players.ContainsKey(sender)) return;
+            reader.ReadValueSafe(out byte round);
+            reader.ReadValueSafe(out byte index);
+            if (round != Round || !poses.TryGetValue(sender, out var pose) || pose.Drowned) return;
+            if (CrystalReach != null && !CrystalReach(index, pose.Position)) return;
+            Grant(index);
+        }
+
+        void Grant(int index)
+        {
+            if (Flood.Take(index, Time - RaceStart)) SendRoster();
+        }
+
+        /// <summary>Xona egasi g'olibni aniqlaydi: marraga eng kam vaqtda yetgan o'yinchi.</summary>
+        void JudgeWinner()
+        {
+            // Zanjirda ikkalasi bir jamoa: biri ikkinchisini yutmaydi.
+            if (!IsFlood || IsChain || HasWinner || !Racing) return;
+            float best = float.MaxValue;
+            ulong winner = 0;
+            if (hasPose && myPose.Round == Round && myPose.FinishTime > 0f)
+            {
+                best = myPose.FinishTime;
+                winner = LocalId;
+            }
+            foreach (var pair in poses)
+            {
+                if (pair.Value.Round != Round || pair.Value.FinishTime <= 0f || pair.Value.FinishTime >= best) continue;
+                best = pair.Value.FinishTime;
+                winner = pair.Key;
+            }
+            if (best == float.MaxValue) return;
+            HasWinner = true;
+            Winner = winner;
+            SendRoster();
+        }
+
         /// <summary>Xona egasi startni beradi: hamma uchun bir vaqtda sanoq boshlanadi.</summary>
         public bool StartRace()
         {
@@ -322,12 +446,10 @@ namespace OnlyUp.Net
             if (!IsHost || !Ready || InLobby) return;
             RaceStart = 0.0;
             Round++;
-            foreach (var id in players.Keys.ToArray())
-            {
-                var info = players[id];
-                info.IsReady = false;
-                players[id] = info;
-            }
+            Flood.Reset();
+            HasWinner = false;
+            Winner = 0;
+            ClearReady();
             SendRoster();
         }
 
@@ -374,7 +496,11 @@ namespace OnlyUp.Net
             if (!Ready || closed || (sendTimer += UnityEngine.Time.unscaledDeltaTime) < SendInterval) return;
             sendTimer = Mathf.Min(sendTimer - SendInterval, SendInterval);
 
-            if (IsHost) SendSnapshot();
+            if (IsHost)
+            {
+                JudgeWinner();
+                SendSnapshot();
+            }
             else if (hasPose)
             {
                 var writer = new FastBufferWriter(128, Allocator.Temp);
