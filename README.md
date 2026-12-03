@@ -3,7 +3,9 @@
 Tepaga chiqish (platforma) o'yini, 8 kishigacha internet orqali birga o'ynaladi. Asosiy yo'l taxminan 300 metr:
 qutilar, quvurlar, po'lat to'sinlar, uchib turgan toshlar, tom yopmalari va ulkan qo'ziqorinlar; yo'lda ajdarlar.
 
-Brauzerda: https://only-up-ten.vercel.app (eng yangi rejimlar saytga joylangandan keyin ko'rinadi).
+Brauzerda o'ynash: https://only-up-ten.vercel.app
+
+Topshirish hujjatlari: [hisobot](Hujjatlar/Hisobot.pdf), [taqdimot](Hujjatlar/Taqdimot.pdf).
 
 ![Menyu](Hujjatlar/rasmlar/menyu.png)
 
@@ -43,6 +45,17 @@ Nik kiriting, personaj tanlang, rejimni tanlang (**Mode**) va **Start** bosing.
 4. Qolganlar **I'm ready**, host **Start race** bosadi.
 
 Bitta kompyuterda sinash uchun brauzerda ikkita alohida oynani oching. Internet kerak (Unity Relay).
+
+## Skrinshotlar
+
+| Flood | Zanjir |
+|---|---|
+| ![Flood](Hujjatlar/rasmlar/toshqin.png) | ![Zanjir](Hujjatlar/rasmlar/zanjir.png) |
+| ![Lobbi](Hujjatlar/rasmlar/lobbi.png) | ![Reyting](Hujjatlar/rasmlar/reyting.png) |
+
+## Web versiyani joylash
+**Only Up > Build > Web** (natija `Builds/Web`), keyin shu papka istalgan statik hostingga yuklanadi
+(hozir Vercel). Reyting qoidalari: `Firebase` papkasida `firebase deploy --only firestore:rules`.
 
 ## Reyting va Google kirish
 - Reytingda avval balandlik, teng balandlikda vaqt hisobga olinadi. 10 metrdan boshlab yoziladi.
