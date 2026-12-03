@@ -21,8 +21,8 @@ sichqoncha (kamera), Esc (kursorni bo'shatish / pauza).
 - [x] 13. Flood rejimi: suv, muz kristallari, mag'lubiyat ekrani
 - [x] 14. Reyting: avval balandlik, keyin vaqt
 - [x] 15. Zanjir rejimi (2 kishi)
-- [ ] 16. Google bilan kirish (web): kod tayyor, Firebase konsolida yoqish va haqiqiy sinov qoldi
-- [ ] 17. Topshirish: README, hisobot, taqdimot [tayyor]; ism, 2-3 qurilmada sinov natijasi va o'qituvchi tasdig'i [qoldi]
+- [x] 16. Google bilan kirish (web): Firebase'da yoqildi, jonli saytda sinaldi
+- [ ] 17. Topshirish: README, hisobot, taqdimot [tayyor]; 2-3 qurilmada sinov natijasi va o'qituvchi tasdig'i [qoldi]
 
 Cheklovlar: o'z serverimiz yo'q (Unity Relay ishlatiladi). Nik qurilmada saqlanadi, xonada boshqalarga ko'rinadi.
 Asl o'yinning nomi, modellari va xaritasi ko'chirilmaydi.
